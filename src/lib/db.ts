@@ -17,16 +17,24 @@ import type {
   GraphData,
   GraphEdge,
   GraphEdgeKind,
+  ImportEntityResolution,
+  ImportPreviewEntity,
+  ImportPreviewResult,
+  ImportPreviewTask,
   ProjectHorizon,
   RelatedContextItem,
   SearchResult,
+  StakeholderPrepBrief,
   TaskItem,
 } from "./types";
 import { seedDatabase } from "./seed";
 
+const SCHEMA_VERSION = 2;
+
 const globalForDb = globalThis as unknown as {
   __waltzDb?: Database.Database;
   __waltzDbPath?: string;
+  __waltzSchemaVersion?: number;
 };
 
 function getDbPath(): string {
@@ -39,6 +47,10 @@ function getDbPath(): string {
 export function getDb(): Database.Database {
   const dbPath = getDbPath();
   if (globalForDb.__waltzDb && globalForDb.__waltzDbPath === dbPath) {
+    if (globalForDb.__waltzSchemaVersion !== SCHEMA_VERSION) {
+      initSchema(globalForDb.__waltzDb);
+      globalForDb.__waltzSchemaVersion = SCHEMA_VERSION;
+    }
     return globalForDb.__waltzDb;
   }
 
@@ -63,6 +75,7 @@ export function getDb(): Database.Database {
 
   globalForDb.__waltzDb = db;
   globalForDb.__waltzDbPath = dbPath;
+  globalForDb.__waltzSchemaVersion = SCHEMA_VERSION;
   return db;
 }
 
@@ -78,6 +91,7 @@ function initSchema(db: Database.Database) {
       quarter TEXT NOT NULL DEFAULT '',
       meta TEXT NOT NULL DEFAULT '{}',
       is_sample INTEGER NOT NULL DEFAULT 0,
+      deleted_at TEXT DEFAULT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -134,6 +148,16 @@ function initSchema(db: Database.Database) {
       meta_text
     );
   `);
+
+  const entityCols = db
+    .prepare("PRAGMA table_info(entities)")
+    .all() as Array<{ name: string }>;
+  if (!entityCols.some((c) => c.name === "deleted_at")) {
+    db.exec("ALTER TABLE entities ADD COLUMN deleted_at TEXT DEFAULT NULL");
+  }
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_entities_deleted ON entities(deleted_at)"
+  );
 }
 
 function rowToEntity(
@@ -156,6 +180,7 @@ function rowToEntity(
     quarter: (row.quarter as string) || "",
     meta,
     is_sample: Number(row.is_sample || 0),
+    deleted_at: (row.deleted_at as string | null) ?? null,
     created_at: row.created_at as string,
     updated_at: row.updated_at as string,
     tags,
@@ -179,7 +204,10 @@ export function reindexEntity(db: Database.Database, entityId: string) {
   const row = db
     .prepare("SELECT * FROM entities WHERE id = ?")
     .get(entityId) as Record<string, unknown> | undefined;
-  if (!row) return;
+  if (!row || row.deleted_at) {
+    db.prepare("DELETE FROM entities_fts WHERE entity_id = ?").run(entityId);
+    return;
+  }
 
   const entity = rowToEntity(row);
   const metaTextParts: string[] = [];
@@ -244,7 +272,7 @@ export function reindexEntity(db: Database.Database, entityId: string) {
   // 3. Reindex wiki-links & structured entity references
   db.prepare("DELETE FROM links WHERE source_id = ?").run(entityId);
   const allTargets = db
-    .prepare("SELECT id, title FROM entities WHERE id != ?")
+    .prepare("SELECT id, title FROM entities WHERE id != ? AND deleted_at IS NULL")
     .all(entityId) as Array<{ id: string; title: string }>;
   const titleToTarget = new Map<string, { id: string; title: string }>();
   const idToTarget = new Map<string, { id: string; title: string }>();
@@ -269,6 +297,18 @@ export function reindexEntity(db: Database.Database, entityId: string) {
     const proj = idToTarget.get(entity.meta.projectId);
     if (proj) {
       insertLink.run(entityId, proj.id, proj.title, `Linked project: ${proj.title}`);
+    }
+  }
+
+  if (entity.meta.parentProjectId) {
+    const parentProj = idToTarget.get(entity.meta.parentProjectId);
+    if (parentProj) {
+      insertLink.run(
+        entityId,
+        parentProj.id,
+        parentProj.title,
+        `Parent project: ${parentProj.title}`
+      );
     }
   }
 
@@ -361,7 +401,7 @@ export function listEntities(filters?: {
 }): Entity[] {
   const db = getDb();
   const tagsMap = getTagsMap(db);
-  const clauses: string[] = [];
+  const clauses: string[] = ["e.deleted_at IS NULL"];
   const params: unknown[] = [];
 
   if (filters?.type) {
@@ -387,10 +427,17 @@ export function listEntities(filters?: {
   return rows.map((r) => rowToEntity(r, tagsMap.get(r.id as string) || []));
 }
 
-export function getEntity(id: string): Entity | null {
+export function getEntity(
+  id: string,
+  options?: { includeDeleted?: boolean }
+): Entity | null {
   const db = getDb();
   const row = db
-    .prepare("SELECT * FROM entities WHERE id = ?")
+    .prepare(
+      options?.includeDeleted
+        ? "SELECT * FROM entities WHERE id = ?"
+        : "SELECT * FROM entities WHERE id = ? AND deleted_at IS NULL"
+    )
     .get(id) as Record<string, unknown> | undefined;
   if (!row) return null;
   const tagRows = db
@@ -495,11 +542,61 @@ export function updateEntity(
   return getEntity(id);
 }
 
-export function deleteEntity(id: string): boolean {
+export function deleteEntity(
+  id: string,
+  options?: { permanent?: boolean }
+): boolean {
   const db = getDb();
   db.prepare("DELETE FROM entities_fts WHERE entity_id = ?").run(id);
-  const res = db.prepare("DELETE FROM entities WHERE id = ?").run(id);
+  if (options?.permanent) {
+    const res = db.prepare("DELETE FROM entities WHERE id = ?").run(id);
+    return res.changes > 0;
+  }
+  const now = new Date().toISOString();
+  const res = db
+    .prepare(
+      "UPDATE entities SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL"
+    )
+    .run(now, now, id);
   return res.changes > 0;
+}
+
+export function listTrashedEntities(): Entity[] {
+  const db = getDb();
+  const tagsMap = getTagsMap(db);
+  const rows = db
+    .prepare(
+      "SELECT * FROM entities WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"
+    )
+    .all() as Array<Record<string, unknown>>;
+  return rows.map((r) => rowToEntity(r, tagsMap.get(r.id as string) || []));
+}
+
+export function restoreEntity(id: string): Entity | null {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const res = db
+    .prepare(
+      "UPDATE entities SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL"
+    )
+    .run(now, id);
+  if (res.changes === 0) return null;
+  reindexEntity(db, id);
+  return getEntity(id);
+}
+
+export function purgeTrash(): number {
+  const db = getDb();
+  const trashed = db
+    .prepare("SELECT id FROM entities WHERE deleted_at IS NOT NULL")
+    .all() as Array<{ id: string }>;
+  for (const row of trashed) {
+    db.prepare("DELETE FROM entities_fts WHERE entity_id = ?").run(row.id);
+  }
+  const res = db
+    .prepare("DELETE FROM entities WHERE deleted_at IS NOT NULL")
+    .run();
+  return res.changes;
 }
 
 export function getBacklinks(entityId: string): EntityLink[] {
@@ -510,7 +607,7 @@ export function getBacklinks(entityId: string): EntityLink[] {
               e.title as source_title, e.type as source_type, e.updated_at as source_updated_at
        FROM links l
        JOIN entities e ON e.id = l.source_id
-       WHERE l.target_id = ?
+       WHERE l.target_id = ? AND e.deleted_at IS NULL
        ORDER BY e.updated_at DESC`
     )
     .all(entityId) as EntityLink[];
@@ -525,7 +622,7 @@ export function getOutgoingLinks(entityId: string): EntityLink[] {
               e.type as source_type
        FROM links l
        JOIN entities e ON e.id = l.target_id
-       WHERE l.source_id = ?`
+       WHERE l.source_id = ? AND e.deleted_at IS NULL`
     )
     .all(entityId) as EntityLink[];
   return rows;
@@ -564,7 +661,7 @@ export function searchEntities(
   if (tokens.length === 0) return [];
 
   const ftsQuery = tokens.join(" ");
-  const clauses: string[] = ["entities_fts MATCH ?"];
+  const clauses: string[] = ["entities_fts MATCH ?", "e.deleted_at IS NULL"];
   const params: unknown[] = [ftsQuery];
 
   if (options?.type) {
@@ -605,13 +702,67 @@ export function searchEntities(
   }));
 }
 
+export function searchTasks(query: string, limit = 15): TaskItem[] {
+  const db = getDb();
+  const trimmed = query.trim().toLowerCase();
+  const clauses: string[] = ["(src.id IS NULL OR src.deleted_at IS NULL)"];
+  const params: unknown[] = [];
+
+  if (trimmed) {
+    clauses.push(
+      "(LOWER(t.title) LIKE ? OR LOWER(t.assignee) LIKE ? OR LOWER(COALESCE(proj.title, '')) LIKE ?)"
+    );
+    const pat = `%${trimmed}%`;
+    params.push(pat, pat, pat);
+  }
+  params.push(limit);
+
+  const rows = db
+    .prepare(
+      `SELECT t.*,
+              src.title as source_entity_title,
+              src.type as source_entity_type,
+              proj.title as project_title
+       FROM tasks t
+       LEFT JOIN entities src ON src.id = t.source_entity_id
+       LEFT JOIN entities proj ON proj.id = t.project_id
+       WHERE ${clauses.join(" AND ")}
+       ORDER BY t.done ASC,
+                CASE t.priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
+                t.updated_at DESC
+       LIMIT ?`
+    )
+    .all(...params) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    id: r.id as string,
+    title: r.title as string,
+    done: Boolean(r.done),
+    source_entity_id: (r.source_entity_id as string) || null,
+    source_entity_title: (r.source_entity_title as string) || null,
+    source_entity_type: (r.source_entity_type as EntityType) || null,
+    source_line_index:
+      r.source_line_index !== null && r.source_line_index !== undefined
+        ? Number(r.source_line_index)
+        : null,
+    project_id: (r.project_id as string) || null,
+    project_title: (r.project_title as string) || null,
+    assignee: (r.assignee as string) || "",
+    due_date: (r.due_date as string) || "",
+    priority: ((r.priority as string) || "medium") as "low" | "medium" | "high",
+    is_sample: Number(r.is_sample || 0),
+    created_at: r.created_at as string,
+    updated_at: r.updated_at as string,
+  }));
+}
+
 export function listTasks(filters?: {
   done?: boolean;
   project_id?: string;
   assignee?: string;
 }): TaskItem[] {
   const db = getDb();
-  const clauses: string[] = [];
+  const clauses: string[] = ["(src.id IS NULL OR src.deleted_at IS NULL)"];
   const params: unknown[] = [];
 
   if (filters?.done !== undefined) {
@@ -906,6 +1057,16 @@ export function getGraphData(filters?: {
         implicit: true,
       });
     }
+    if (src.meta.parentProjectId && entityMap.has(src.meta.parentProjectId)) {
+      const tgt = entityMap.get(src.meta.parentProjectId)!;
+      addEdge({
+        source: src.id,
+        target: tgt.id,
+        kind: inferEdgeKind(src.type, tgt.type),
+        snippet: "Slice of parent project",
+        implicit: true,
+      });
+    }
     if (src.meta.meetingId && entityMap.has(src.meta.meetingId)) {
       const tgt = entityMap.get(src.meta.meetingId)!;
       addEdge({
@@ -1195,7 +1356,7 @@ export function getEntityBriefing(entityId: string): EntityBriefing | null {
 export function hasSampleData(): boolean {
   const db = getDb();
   const row = db
-    .prepare("SELECT COUNT(*) as cnt FROM entities WHERE is_sample = 1")
+    .prepare("SELECT COUNT(*) as cnt FROM entities WHERE is_sample = 1 AND deleted_at IS NULL")
     .get() as { cnt: number };
   return row.cnt > 0;
 }
@@ -1220,9 +1381,77 @@ export function getAllTags(): Array<{ tag: string; count: number }> {
   const db = getDb();
   return db
     .prepare(
-      "SELECT tag, COUNT(*) as count FROM tags GROUP BY tag ORDER BY count DESC, tag ASC"
+      `SELECT t.tag, COUNT(*) as count
+       FROM tags t
+       JOIN entities e ON e.id = t.entity_id
+       WHERE e.deleted_at IS NULL
+       GROUP BY t.tag
+       ORDER BY count DESC, t.tag ASC`
     )
     .all() as Array<{ tag: string; count: number }>;
+}
+
+export function getStakeholderPrepBrief(
+  stakeholderId: string
+): StakeholderPrepBrief | null {
+  const stakeholder = getEntity(stakeholderId);
+  if (!stakeholder || stakeholder.type !== "stakeholder") {
+    return null;
+  }
+
+  const nameLower = stakeholder.title.trim().toLowerCase();
+  const allTasks = listTasks({ done: false });
+  const assignedTasks = allTasks.filter((t) => {
+    const assigneeLower = (t.assignee || "").trim().toLowerCase();
+    if (!assigneeLower) return false;
+    return (
+      assigneeLower === nameLower ||
+      assigneeLower.includes(nameLower) ||
+      nameLower.includes(assigneeLower)
+    );
+  });
+
+  const backlinks = getBacklinks(stakeholderId);
+  const backlinkSourceIds = new Set(backlinks.map((b) => b.source_id));
+
+  const decisions = listEntities({ type: "decision" });
+  const pendingDecisions = decisions.filter((d) => {
+    const isPending =
+      d.status === "proposed" || d.status === "revisited" || !d.status;
+    if (!isPending) return false;
+    const inStakeholders = (d.meta.stakeholders || []).some(
+      (s) => s.trim().toLowerCase() === nameLower
+    );
+    return (
+      inStakeholders ||
+      backlinkSourceIds.has(d.id) ||
+      d.body.toLowerCase().includes(nameLower)
+    );
+  });
+
+  const meetings = listEntities({ type: "meeting" });
+  const recentMeetings = meetings
+    .filter((m) => {
+      const attended = (m.meta.attendees || []).some((a) => {
+        const al = a.trim().toLowerCase();
+        return al === nameLower || al.includes(nameLower) || nameLower.includes(al);
+      });
+      return attended || backlinkSourceIds.has(m.id);
+    })
+    .slice(0, 5)
+    .map((meeting) => ({
+      meeting,
+      blockers: (meeting.meta.blockers || []).filter((b) => b.trim().length > 0),
+      risks: (meeting.meta.risks || []).filter((r) => r.risk?.trim().length > 0),
+    }));
+
+  return {
+    stakeholder,
+    assignedTasks,
+    pendingDecisions,
+    recentMeetings,
+    recentMentions: backlinks.slice(0, 10),
+  };
 }
 
 export function exportAllMarkdown(): Array<{ path: string; content: string }> {
@@ -1353,9 +1582,109 @@ export interface JsonImportPayload {
   }>;
 }
 
+export function previewJsonImport(
+  payload: JsonImportPayload
+): ImportPreviewResult {
+  if (!payload || typeof payload !== "object" || !Array.isArray(payload.entities)) {
+    throw new Error("Invalid Waltz JSON: missing entities array.");
+  }
+
+  const db = getDb();
+  const existingRows = db
+    .prepare("SELECT id, type, title FROM entities WHERE deleted_at IS NULL")
+    .all() as Array<{ id: string; type: EntityType; title: string }>;
+
+  const existingById = new Map(existingRows.map((r) => [r.id, r]));
+  const existingByTypeTitle = new Map<string, { id: string; title: string }>();
+  for (const r of existingRows) {
+    existingByTypeTitle.set(
+      `${r.type}::${r.title.trim().toLowerCase()}`,
+      { id: r.id, title: r.title }
+    );
+  }
+
+  const existingTaskIds = new Set(
+    (db.prepare("SELECT id FROM tasks").all() as Array<{ id: string }>).map(
+      (r) => r.id
+    )
+  );
+
+  let newEntities = 0;
+  let updateIdEntities = 0;
+  let duplicateTitleEntities = 0;
+
+  const entities: ImportPreviewEntity[] = payload.entities.map((e) => {
+    const byId = existingById.get(e.id);
+    if (byId) {
+      updateIdEntities += 1;
+      return {
+        incomingId: e.id,
+        type: e.type,
+        title: e.title,
+        matchStatus: "update_id",
+        matchedEntityId: byId.id,
+        matchedEntityTitle: byId.title,
+        defaultResolution: "merge",
+      };
+    }
+
+    const byTitle = existingByTypeTitle.get(
+      `${e.type}::${(e.title || "").trim().toLowerCase()}`
+    );
+    if (byTitle) {
+      duplicateTitleEntities += 1;
+      return {
+        incomingId: e.id,
+        type: e.type,
+        title: e.title,
+        matchStatus: "duplicate_title",
+        matchedEntityId: byTitle.id,
+        matchedEntityTitle: byTitle.title,
+        defaultResolution: "merge",
+      };
+    }
+
+    newEntities += 1;
+    return {
+      incomingId: e.id,
+      type: e.type,
+      title: e.title,
+      matchStatus: "new",
+      defaultResolution: "merge",
+    };
+  });
+
+  const tasksInput = Array.isArray(payload.tasks) ? payload.tasks : [];
+  let newTasks = 0;
+  let updateTasks = 0;
+  const tasks: ImportPreviewTask[] = tasksInput.map((t) => {
+    if (existingTaskIds.has(t.id)) {
+      updateTasks += 1;
+      return { incomingId: t.id, title: t.title, matchStatus: "update_id" };
+    }
+    newTasks += 1;
+    return { incomingId: t.id, title: t.title, matchStatus: "new" };
+  });
+
+  return {
+    entities,
+    tasks,
+    counts: {
+      newEntities,
+      updateIdEntities,
+      duplicateTitleEntities,
+      newTasks,
+      updateTasks,
+    },
+  };
+}
+
 export function importAllJson(
   payload: JsonImportPayload,
-  options?: { mode?: "merge" | "replace" }
+  options?: {
+    mode?: "merge" | "replace";
+    resolutions?: Record<string, ImportEntityResolution>;
+  }
 ): {
   entitiesImported: number;
   tasksImported: number;
@@ -1366,6 +1695,7 @@ export function importAllJson(
   }
 
   const mode = options?.mode === "replace" ? "replace" : "merge";
+  const resolutions = options?.resolutions || {};
   const tasksInput = Array.isArray(payload.tasks) ? payload.tasks : [];
   const linksInput = Array.isArray(payload.links) ? payload.links : [];
   const now = new Date().toISOString();
@@ -1389,6 +1719,7 @@ export function importAllJson(
   }
 
   const db = getDb();
+  let entitiesImported = 0;
 
   const run = db.transaction(() => {
     if (mode === "replace") {
@@ -1399,10 +1730,59 @@ export function importAllJson(
       db.prepare("DELETE FROM entities").run();
     }
 
+    const existingRows = db
+      .prepare("SELECT id, type, title FROM entities WHERE deleted_at IS NULL")
+      .all() as Array<{ id: string; type: EntityType; title: string }>;
+    const existingById = new Set(existingRows.map((r) => r.id));
+    const existingByTypeTitle = new Map<string, string>();
+    for (const r of existingRows) {
+      existingByTypeTitle.set(
+        `${r.type}::${r.title.trim().toLowerCase()}`,
+        r.id
+      );
+    }
+
+    const idMap = new Map<string, string>();
+    const entitiesToWrite: Array<{
+      targetId: string;
+      entity: (typeof payload.entities)[number];
+    }> = [];
+
+    for (const e of payload.entities) {
+      if (mode === "replace") {
+        idMap.set(e.id, e.id);
+        entitiesToWrite.push({ targetId: e.id, entity: e });
+        continue;
+      }
+
+      const res = resolutions[e.id];
+      const matchedId = existingById.has(e.id)
+        ? e.id
+        : existingByTypeTitle.get(
+            `${e.type}::${(e.title || "").trim().toLowerCase()}`
+          );
+
+      if (res === "skip") {
+        if (matchedId) idMap.set(e.id, matchedId);
+        continue;
+      }
+
+      if (res === "copy") {
+        const copyId = crypto.randomUUID();
+        idMap.set(e.id, copyId);
+        entitiesToWrite.push({ targetId: copyId, entity: e });
+        continue;
+      }
+
+      const targetId = matchedId || e.id;
+      idMap.set(e.id, targetId);
+      entitiesToWrite.push({ targetId, entity: e });
+    }
+
     const upsertEntity = db.prepare(`
       INSERT INTO entities (
-        id, type, title, body, status, horizon, quarter, meta, is_sample, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        id, type, title, body, status, horizon, quarter, meta, is_sample, deleted_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         type = excluded.type,
         title = excluded.title,
@@ -1412,29 +1792,41 @@ export function importAllJson(
         quarter = excluded.quarter,
         meta = excluded.meta,
         is_sample = excluded.is_sample,
+        deleted_at = NULL,
         created_at = excluded.created_at,
         updated_at = excluded.updated_at
     `);
 
-    for (const e of payload.entities) {
+    for (const { targetId, entity: e } of entitiesToWrite) {
+      const nextMeta = { ...(e.meta || {}) };
+      if (nextMeta.projectId && idMap.has(nextMeta.projectId)) {
+        nextMeta.projectId = idMap.get(nextMeta.projectId);
+      }
+      if (nextMeta.meetingId && idMap.has(nextMeta.meetingId)) {
+        nextMeta.meetingId = idMap.get(nextMeta.meetingId);
+      }
+
       upsertEntity.run(
-        e.id,
+        targetId,
         e.type,
         e.title,
         e.body || "",
         e.status || "",
         e.horizon || "",
         e.quarter || "",
-        JSON.stringify(e.meta || {}),
+        JSON.stringify(nextMeta),
         Number(e.is_sample || 0),
         e.created_at || now,
         e.updated_at || now
       );
+      entitiesImported += 1;
     }
 
     const existingEntityIds = new Set(
       (
-        db.prepare("SELECT id FROM entities").all() as Array<{ id: string }>
+        db
+          .prepare("SELECT id FROM entities WHERE deleted_at IS NULL")
+          .all() as Array<{ id: string }>
       ).map((r) => r.id)
     );
 
@@ -1457,13 +1849,19 @@ export function importAllJson(
     `);
 
     for (const t of tasksInput) {
+      const mappedSource = t.source_entity_id
+        ? idMap.get(t.source_entity_id) || t.source_entity_id
+        : null;
+      const mappedProject = t.project_id
+        ? idMap.get(t.project_id) || t.project_id
+        : null;
       const sourceId =
-        t.source_entity_id && existingEntityIds.has(t.source_entity_id)
-          ? t.source_entity_id
+        mappedSource && existingEntityIds.has(mappedSource)
+          ? mappedSource
           : null;
       const projectId =
-        t.project_id && existingEntityIds.has(t.project_id)
-          ? t.project_id
+        mappedProject && existingEntityIds.has(mappedProject)
+          ? mappedProject
           : null;
       upsertTask.run(
         t.id,
@@ -1481,8 +1879,8 @@ export function importAllJson(
       );
     }
 
-    for (const e of payload.entities) {
-      reindexEntity(db, e.id);
+    for (const { targetId } of entitiesToWrite) {
+      reindexEntity(db, targetId);
     }
 
     const insertLink = db.prepare(`
@@ -1490,15 +1888,17 @@ export function importAllJson(
       VALUES (?, ?, ?, ?)
     `);
     for (const l of linksInput) {
+      const src = l?.source_id ? idMap.get(l.source_id) || l.source_id : "";
+      const tgt = l?.target_id ? idMap.get(l.target_id) || l.target_id : "";
       if (
         l &&
-        existingEntityIds.has(l.source_id) &&
-        existingEntityIds.has(l.target_id) &&
-        l.source_id !== l.target_id
+        existingEntityIds.has(src) &&
+        existingEntityIds.has(tgt) &&
+        src !== tgt
       ) {
         insertLink.run(
-          l.source_id,
-          l.target_id,
+          src,
+          tgt,
           l.target_title || "",
           l.context_snippet || ""
         );
@@ -1509,7 +1909,7 @@ export function importAllJson(
   run();
 
   return {
-    entitiesImported: payload.entities.length,
+    entitiesImported,
     tasksImported: tasksInput.length,
     mode,
   };

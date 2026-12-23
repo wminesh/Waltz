@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useApp } from "@/components/ThemeProvider";
 import { StatusBadge } from "@/components/EntityBadge";
-import type { Entity, ProjectHorizon } from "@/lib/types";
-import { Map as MapIcon } from "lucide-react";
+import { buildRoadmapQuarters, normalizeQuarter } from "@/lib/quarters";
+import type { Entity, ProjectHorizon, TaskItem } from "@/lib/types";
+import { AlertOctagon, Map as MapIcon } from "lucide-react";
 
 const HORIZONS: Array<{ key: ProjectHorizon; label: string; desc: string }> = [
   { key: "now", label: "Now", desc: "Active execution & immediate priorities" },
@@ -13,31 +14,29 @@ const HORIZONS: Array<{ key: ProjectHorizon; label: string; desc: string }> = [
   { key: "later", label: "Later", desc: "Exploratory & future bets" },
 ];
 
-const QUARTERS = [
-  "Q1 2027",
-  "Q2 2027",
-  "Q3 2027",
-  "Q4 2027",
-  "unscheduled",
-];
-
 export default function RoadmapPage() {
   const { refreshTick, triggerRefresh } = useApp();
   const [projects, setProjects] = useState<Entity[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("");
 
-  const load = useCallback(async () => {
-    const res = await fetch("/api/entities?type=project");
-    if (res.ok) {
-      const d = await res.json();
-      setProjects(d.entities || []);
-    }
-  }, []);
-
   useEffect(() => {
-    load();
-  }, [load, refreshTick]);
+    let cancelled = false;
+    Promise.all([
+      fetch("/api/entities?type=project").then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/tasks").then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([pData, tData]) => {
+        if (cancelled) return;
+        if (pData) setProjects(pData.entities || []);
+        if (tData) setTasks(tData.tasks || []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshTick]);
 
   const moveProject = async (
     id: string,
@@ -58,6 +57,19 @@ export default function RoadmapPage() {
   const filtered = projects.filter((p) =>
     statusFilter ? p.status === statusFilter : true
   );
+  const quarters = buildRoadmapQuarters(projects);
+
+  const taskStatsByProject = new Map<
+    string,
+    { total: number; done: number }
+  >();
+  for (const t of tasks) {
+    if (!t.project_id) continue;
+    const prev = taskStatsByProject.get(t.project_id) || { total: 0, done: 0 };
+    prev.total += 1;
+    if (t.done) prev.done += 1;
+    taskStatsByProject.set(t.project_id, prev);
+  }
 
   return (
     <div className="space-y-6">
@@ -93,11 +105,16 @@ export default function RoadmapPage() {
       <div className="overflow-x-auto pb-4">
         <div className="min-w-[960px] rounded-lg border bg-[var(--bg-card)] shadow-[var(--shadow-sm)] overflow-hidden">
           {/* Column Headers */}
-          <div className="grid grid-cols-[150px_repeat(5,minmax(160px,1fr))] border-b bg-[var(--bg-inset)]">
+          <div
+            className="grid border-b bg-[var(--bg-inset)]"
+            style={{
+              gridTemplateColumns: `150px repeat(${quarters.length}, minmax(165px, 1fr))`,
+            }}
+          >
             <div className="p-3 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)] border-r">
               Horizon
             </div>
-            {QUARTERS.map((q) => (
+            {quarters.map((q) => (
               <div
                 key={q}
                 className="p-3 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-secondary)] border-r last:border-r-0 tabular-nums"
@@ -111,7 +128,10 @@ export default function RoadmapPage() {
           {HORIZONS.map((h) => (
             <div
               key={h.key}
-              className="grid grid-cols-[150px_repeat(5,minmax(160px,1fr))] border-b last:border-b-0 min-h-[150px]"
+              className="grid border-b last:border-b-0 min-h-[150px]"
+              style={{
+                gridTemplateColumns: `150px repeat(${quarters.length}, minmax(165px, 1fr))`,
+              }}
             >
               <div className="p-3 border-r bg-[var(--bg-inset)]/60 flex flex-col justify-start">
                 <span className="text-sm font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
@@ -122,10 +142,10 @@ export default function RoadmapPage() {
                 </span>
               </div>
 
-              {QUARTERS.map((q) => {
+              {quarters.map((q) => {
                 const cellProjects = filtered.filter((p) => {
                   const pHorizon = p.horizon || "later";
-                  const pQuarter = p.quarter || "unscheduled";
+                  const pQuarter = normalizeQuarter(p.quarter);
                   return pHorizon === h.key && pQuarter === q;
                 });
 
@@ -142,32 +162,72 @@ export default function RoadmapPage() {
                     }}
                     className="p-2.5 border-r last:border-r-0 space-y-2 hover:bg-[var(--bg-hover)]/40 transition-colors"
                   >
-                    {cellProjects.map((p) => (
-                      <div
-                        key={p.id}
-                        draggable
-                        onDragStart={() => setDraggingId(p.id)}
-                        onDragEnd={() => setDraggingId(null)}
-                        className="rounded-md border bg-[var(--bg-app)] p-2.5 shadow-[var(--shadow-sm)] cursor-grab active:cursor-grabbing hover:border-[var(--border-strong)] transition-colors space-y-1.5"
-                      >
-                        <div className="flex items-start justify-between gap-1.5">
-                          <Link
-                            href={`/entity/${p.id}`}
-                            className="text-xs font-semibold text-[var(--text-primary)] hover:text-[var(--accent-text)] leading-snug transition-colors"
-                          >
-                            {p.title}
-                          </Link>
+                    {cellProjects.map((p) => {
+                      const parent = p.meta.parentProjectId
+                        ? projects.find((pr) => pr.id === p.meta.parentProjectId)
+                        : undefined;
+                      const stats = taskStatsByProject.get(p.id);
+                      const blockerCount = p.meta.blockers?.filter((b) =>
+                        b.trim()
+                      ).length || 0;
+                      const pct =
+                        stats && stats.total > 0
+                          ? Math.round((stats.done / stats.total) * 100)
+                          : 0;
+                      return (
+                        <div
+                          key={p.id}
+                          draggable
+                          onDragStart={() => setDraggingId(p.id)}
+                          onDragEnd={() => setDraggingId(null)}
+                          className="rounded-md border bg-[var(--bg-app)] p-2.5 shadow-[var(--shadow-sm)] cursor-grab active:cursor-grabbing hover:border-[var(--border-strong)] transition-colors space-y-1.5"
+                        >
+                          {parent && (
+                            <div className="font-mono text-[10px] text-[var(--text-muted)] truncate">
+                              ↳ {parent.title}
+                            </div>
+                          )}
+                          <div className="flex items-start justify-between gap-1.5">
+                            <Link
+                              href={`/entity/${p.id}`}
+                              className="text-xs font-semibold text-[var(--text-primary)] hover:text-[var(--accent-text)] leading-snug transition-colors"
+                            >
+                              {p.title}
+                            </Link>
+                          </div>
+                          <div className="flex items-center justify-between gap-1 flex-wrap">
+                            <StatusBadge status={p.status} />
+                            {(p.status === "blocked" || blockerCount > 0) && (
+                              <span className="inline-flex items-center gap-1 rounded bg-rose-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-rose-500">
+                                <AlertOctagon className="w-2.5 h-2.5" />
+                                {blockerCount > 0 ? blockerCount : "Blocked"}
+                              </span>
+                            )}
+                          </div>
+                          {stats && stats.total > 0 && (
+                            <div className="space-y-1 pt-0.5">
+                              <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-muted)]">
+                                <span>Tasks</span>
+                                <span>
+                                  {stats.done}/{stats.total}
+                                </span>
+                              </div>
+                              <div className="h-1 w-full rounded-full bg-[var(--bg-inset)] overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-emerald-500 transition-all"
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+                          )}
+                          {p.meta.summary && (
+                            <p className="text-[11px] text-[var(--text-muted)] line-clamp-2">
+                              {p.meta.summary}
+                            </p>
+                          )}
                         </div>
-                        <div className="flex items-center justify-between gap-1">
-                          <StatusBadge status={p.status} />
-                        </div>
-                        {p.meta.summary && (
-                          <p className="text-[11px] text-[var(--text-muted)] line-clamp-2">
-                            {p.meta.summary}
-                          </p>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 );
               })}

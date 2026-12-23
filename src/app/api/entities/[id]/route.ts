@@ -84,13 +84,14 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const ok = deleteEntity(id);
+  const permanent = req.nextUrl.searchParams.get("permanent") === "1";
+  const ok = deleteEntity(id, { permanent });
   if (!ok) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, permanent });
 }

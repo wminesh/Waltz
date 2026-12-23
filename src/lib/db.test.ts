@@ -1,4 +1,4 @@
-import { describe, it, before, after } from "node:test";
+import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,21 +11,30 @@ process.env.WALTZ_SKIP_SEED = "0";
 import {
   clearSampleData,
   createEntity,
+  createTask,
+  deleteEntity,
   exportAllJson,
   getBacklinks,
   getEntity,
   getEntityBriefing,
   getGraphData,
   getRelatedContext,
+  getStakeholderPrepBrief,
   hasSampleData,
   importAllJson,
   listEntities,
   listTasks,
+  listTrashedEntities,
+  previewJsonImport,
+  purgeTrash,
+  restoreEntity,
   searchEntities,
+  searchTasks,
   updateEntity,
   updateTask,
 } from "./db";
 import { cleanTaskTitle, extractCheckboxTasks } from "./parser";
+import { formatStakeholderPrepMarkdown } from "./stakeholder-prep";
 
 describe("Waltz SQLite Data Layer", () => {
   after(() => {
@@ -140,6 +149,30 @@ describe("Waltz SQLite Data Layer", () => {
     assert.ok(listEntities().length >= snapshot.entities.length + 1);
   });
 
+  it("links project slices to parentProjectId in backlinks and graph", () => {
+    const parent = createEntity({
+      type: "project",
+      title: "Parent Initiative",
+      status: "in_progress",
+      horizon: "now",
+    });
+    const slice = createEntity({
+      type: "project",
+      title: "Slice 1: MVP",
+      status: "planned",
+      horizon: "now",
+      meta: { parentProjectId: parent.id },
+    });
+
+    const backlinks = getBacklinks(parent.id);
+    assert.ok(backlinks.some((b) => b.source_id === slice.id));
+
+    const graph = getGraphData({ types: ["project"] });
+    assert.ok(
+      graph.edges.some((e) => e.source === slice.id && e.target === parent.id)
+    );
+  });
+
   it("builds typed graph nodes and edges and clears sample data cleanly", () => {
     const graph = getGraphData();
     assert.ok(graph.nodes.length > 0);
@@ -226,5 +259,143 @@ describe("Waltz SQLite Data Layer", () => {
     assert.equal(parsed.length, 1);
     assert.equal(parsed[0].title, "Confirm Sarah Chen on SSO");
     assert.equal(parsed[0].firstMention, "Sarah Chen");
+  });
+
+  it("soft-deletes, restores, and permanently purges entities", () => {
+    const note = createEntity({
+      type: "note",
+      title: "Ephemeral Note",
+      body: "Temporary content",
+    });
+
+    assert.equal(deleteEntity(note.id), true);
+    assert.equal(getEntity(note.id), null);
+    assert.ok(!listEntities().some((e) => e.id === note.id));
+    assert.ok(!searchEntities("Ephemeral").some((r) => r.id === note.id));
+
+    const trashed = listTrashedEntities();
+    assert.ok(trashed.some((e) => e.id === note.id));
+
+    const restored = restoreEntity(note.id);
+    assert.ok(restored);
+    assert.equal(getEntity(note.id)?.id, note.id);
+    assert.ok(searchEntities("Ephemeral").some((r) => r.id === note.id));
+
+    assert.equal(deleteEntity(note.id), true);
+    assert.ok(purgeTrash() >= 1);
+    assert.equal(getEntity(note.id, { includeDeleted: true }), null);
+  });
+
+  it("searches tasks by title and assignee", () => {
+    createTask({
+      title: "Finalize Q1 OKR deck",
+      assignee: "Maya Lin",
+      priority: "high",
+    });
+    const byTitle = searchTasks("OKR");
+    assert.ok(byTitle.some((t) => t.title.includes("OKR")));
+    const byAssignee = searchTasks("Maya");
+    assert.ok(byAssignee.some((t) => t.assignee === "Maya Lin"));
+  });
+
+  it("previews JSON imports and deduplicates by ID and Type+Title", () => {
+    const existing = createEntity({
+      type: "project",
+      title: "Billing Revamp",
+      status: "planned",
+      body: "Original",
+    });
+
+    const importPayload = {
+      version: 1,
+      entities: [
+        {
+          id: "external-chatgpt-id",
+          type: "project" as const,
+          title: "billing revamp",
+          status: "in_progress",
+          horizon: "now" as const,
+          quarter: "",
+          meta: {},
+          is_sample: 0,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          body: "Updated from ChatGPT",
+        },
+        {
+          id: "brand-new-note",
+          type: "note" as const,
+          title: "Brand New Note",
+          status: "",
+          horizon: "" as const,
+          quarter: "",
+          meta: {},
+          is_sample: 0,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          body: "Fresh",
+        },
+      ],
+      tasks: [
+        {
+          id: "t-remap-1",
+          title: "Ship billing",
+          done: false,
+          source_entity_id: null,
+          source_line_index: null,
+          project_id: "external-chatgpt-id",
+          assignee: "",
+          due_date: "",
+          priority: "high" as const,
+          is_sample: 0,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+      ],
+    };
+
+    const preview = previewJsonImport(importPayload);
+
+    assert.equal(preview.counts.duplicateTitleEntities, 1);
+    assert.equal(preview.counts.newEntities, 1);
+    assert.equal(preview.entities[0].matchedEntityId, existing.id);
+
+    const result = importAllJson(importPayload, { mode: "merge" });
+
+    assert.equal(result.entitiesImported, 2);
+    assert.equal(getEntity(existing.id)?.status, "in_progress");
+    const task = listTasks().find((t) => t.id === "t-remap-1");
+    assert.equal(task?.project_id, existing.id);
+  });
+
+  it("compiles a 1:1 prep brief and markdown agenda for a stakeholder", () => {
+    const stk = createEntity({
+      type: "stakeholder",
+      title: "Priya Nair",
+      meta: { role: "VP Eng", team: "Platform" },
+    });
+    createTask({
+      title: "Sign off architecture RFC",
+      assignee: "Priya Nair",
+      priority: "high",
+    });
+    createEntity({
+      type: "meeting",
+      title: "Platform Sync",
+      meta: {
+        date: "2026-12-21",
+        attendees: ["Priya Nair"],
+        blockers: ["Waiting on staging cluster"],
+        risks: [{ risk: "Migration window", impact: "2h downtime" }],
+      },
+    });
+
+    const brief = getStakeholderPrepBrief(stk.id);
+    assert.ok(brief);
+    assert.ok(brief.assignedTasks.some((t) => t.title.includes("RFC")));
+    assert.ok(brief.recentMeetings.length >= 1);
+    const md = formatStakeholderPrepMarkdown(brief);
+    assert.ok(md.includes("# 1:1 Prep — Priya Nair"));
+    assert.ok(md.includes("Waiting on staging cluster"));
   });
 });

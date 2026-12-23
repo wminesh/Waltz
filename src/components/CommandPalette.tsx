@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "./ThemeProvider";
 import { EntityTypeBadge } from "./EntityBadge";
-import type { EntityType, SearchResult } from "@/lib/types";
+import { cleanTaskTitle } from "@/lib/parser";
+import type { EntityType, SearchResult, TaskItem } from "@/lib/types";
 import {
+  CheckSquare,
   ClipboardPaste,
   Download,
   FileJson,
@@ -19,6 +21,12 @@ import {
   X,
 } from "lucide-react";
 
+type PaletteFilter = EntityType | "task" | "";
+
+type NavItem =
+  | { kind: "entity"; item: SearchResult }
+  | { kind: "task"; item: TaskItem };
+
 export function CommandPalette() {
   const {
     cmdOpen,
@@ -31,13 +39,14 @@ export function CommandPalette() {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
-  const [typeFilter, setTypeFilter] = useState<EntityType | "">("");
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [typeFilter, setTypeFilter] = useState<PaletteFilter>("");
   const [loading, setLoading] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const itemRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   useEffect(() => {
     if (!cmdOpen) {
-      setQuery("");
-      setTypeFilter("");
       return;
     }
     let cancelled = false;
@@ -51,6 +60,8 @@ export function CommandPalette() {
         if (res.ok && !cancelled) {
           const data = await res.json();
           setResults(data.results || []);
+          setTasks(data.tasks || []);
+          setActiveIndex(0);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -62,15 +73,85 @@ export function CommandPalette() {
     };
   }, [cmdOpen, query, typeFilter]);
 
+  const navItems: NavItem[] = useMemo(() => {
+    const list: NavItem[] = [];
+    for (const r of results) list.push({ kind: "entity", item: r });
+    for (const t of tasks) list.push({ kind: "task", item: t });
+    return list;
+  }, [results, tasks]);
+
+  const handleToggleTask = useCallback(
+    async (task: TaskItem) => {
+      const nextDone = !task.done;
+      setTasks((prev) =>
+        prev.map((t) => (t.id === task.id ? { ...t, done: nextDone } : t))
+      );
+      await fetch(`/api/tasks/${task.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ done: nextDone }),
+      });
+      triggerRefresh();
+    },
+    [triggerRefresh]
+  );
+
+  const activateNavItem = useCallback(
+    (entry: NavItem) => {
+      setCmdOpen(false);
+      if (entry.kind === "entity") {
+        router.push(`/entity/${entry.item.id}`);
+        return;
+      }
+      const targetId = entry.item.source_entity_id || entry.item.project_id;
+      if (targetId) {
+        router.push(`/entity/${targetId}`);
+      } else {
+        router.push("/tasks");
+      }
+    },
+    [router, setCmdOpen]
+  );
+
   useEffect(() => {
+    if (!cmdOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && cmdOpen) {
+      if (e.key === "Escape") {
         setCmdOpen(false);
+        return;
+      }
+      if (navItems.length === 0) return;
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev + 1) % navItems.length);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev - 1 + navItems.length) % navItems.length);
+      } else if (e.key === "Enter") {
+        const current = navItems[activeIndex];
+        if (current) {
+          e.preventDefault();
+          activateNavItem(current);
+        }
+      } else if (e.key === " " && e.target instanceof HTMLInputElement === false) {
+        const current = navItems[activeIndex];
+        if (current?.kind === "task") {
+          e.preventDefault();
+          handleToggleTask(current.item);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cmdOpen, setCmdOpen]);
+  }, [cmdOpen, setCmdOpen, navItems, activeIndex, activateNavItem, handleToggleTask]);
+
+  useEffect(() => {
+    const el = itemRefs.current[activeIndex];
+    if (el) {
+      el.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIndex]);
 
   if (!cmdOpen) return null;
 
@@ -103,7 +184,13 @@ export function CommandPalette() {
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search projects, meetings, decisions, stakeholders, #tags..."
+            onKeyDown={(e) => {
+              if (e.key === " " && navItems[activeIndex]?.kind === "task" && !query.endsWith(" ")) {
+                // Allow typing spaces in search input normally
+                return;
+              }
+            }}
+            placeholder="Search entities, tasks, [[links]], #tags... (↑↓ navigate, Enter open)"
             className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           <button
@@ -120,18 +207,22 @@ export function CommandPalette() {
           {(
             [
               ["", "All"],
+              ["task", "Tasks"],
               ["project", "Projects"],
               ["meeting", "Meetings"],
               ["decision", "Decisions"],
               ["stakeholder", "Stakeholders"],
               ["capture", "Captures"],
               ["note", "Notes"],
-            ] as Array<[EntityType | "", string]>
+            ] as Array<[PaletteFilter, string]>
           ).map(([val, label]) => (
             <button
               key={label}
               type="button"
-              onClick={() => setTypeFilter(val)}
+              onClick={() => {
+                setTypeFilter(val);
+                setActiveIndex(0);
+              }}
               className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                 typeFilter === val
                   ? "bg-indigo-500 text-white"
@@ -145,7 +236,7 @@ export function CommandPalette() {
 
         <div className="max-h-[55vh] overflow-y-auto divide-y">
           {/* Quick Actions */}
-          {!query.trim() && (
+          {!query.trim() && typeFilter !== "task" && (
             <div className="p-2">
               <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 Quick Actions
@@ -243,47 +334,131 @@ export function CommandPalette() {
             </div>
           )}
 
-          {/* Search Results */}
-          <div className="p-2">
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              {loading
-                ? "Searching..."
-                : query.trim()
-                  ? `Results (${results.length})`
-                  : "Recent Items"}
+          {/* Entities Section */}
+          {typeFilter !== "task" && (
+            <div className="p-2">
+              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                {loading
+                  ? "Searching..."
+                  : query.trim()
+                    ? `Entities (${results.length})`
+                    : "Recent Items"}
+              </div>
+              {results.length === 0 && !loading ? (
+                <div className="px-3 py-4 text-center text-xs text-[var(--text-muted)]">
+                  No matching entities.
+                </div>
+              ) : (
+                <div className="space-y-1 mt-1">
+                  {results.map((r, idx) => {
+                    const isSelected = activeIndex === idx;
+                    return (
+                      <div
+                        key={r.id}
+                        ref={(el) => {
+                          itemRefs.current[idx] = el;
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() =>
+                            activateNavItem({ kind: "entity", item: r })
+                          }
+                          className={`w-full flex flex-col gap-1 rounded-lg px-3 py-2 text-left transition-colors ${
+                            isSelected
+                              ? "bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]/40"
+                              : "hover:bg-[var(--bg-hover)]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-medium text-[var(--text-primary)] truncate">
+                              {r.title}
+                            </span>
+                            <EntityTypeBadge type={r.type} />
+                          </div>
+                          {r.snippet && (
+                            <p className="text-xs text-[var(--text-muted)] line-clamp-1">
+                              {r.snippet}
+                            </p>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-            {results.length === 0 && !loading ? (
-              <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
-                No matching items found.
+          )}
+
+          {/* Tasks Section */}
+          {(tasks.length > 0 || typeFilter === "task") && (
+            <div className="p-2">
+              <div className="px-2 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <span>Tasks ({tasks.length})</span>
+                <span className="font-normal normal-case">
+                  Click checkbox to toggle
+                </span>
               </div>
-            ) : (
-              <div className="space-y-1 mt-1">
-                {results.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => {
-                      setCmdOpen(false);
-                      router.push(`/entity/${r.id}`);
-                    }}
-                    className="w-full flex flex-col gap-1 rounded-lg px-3 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-[var(--text-primary)] truncate">
-                        {r.title}
-                      </span>
-                      <EntityTypeBadge type={r.type} />
-                    </div>
-                    {r.snippet && (
-                      <p className="text-xs text-[var(--text-muted)] line-clamp-1">
-                        {r.snippet}
-                      </p>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+              {tasks.length === 0 && !loading ? (
+                <div className="px-3 py-4 text-center text-xs text-[var(--text-muted)]">
+                  No matching tasks.
+                </div>
+              ) : (
+                <div className="space-y-1 mt-1">
+                  {tasks.map((t, tIdx) => {
+                    const globalIdx = results.length + tIdx;
+                    const isSelected = activeIndex === globalIdx;
+                    return (
+                      <div
+                        key={t.id}
+                        ref={(el) => {
+                          itemRefs.current[globalIdx] = el;
+                        }}
+                        onMouseEnter={() => setActiveIndex(globalIdx)}
+                        className={`flex items-center gap-2.5 rounded-lg px-3 py-2 transition-colors ${
+                          isSelected
+                            ? "bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]/40"
+                            : "hover:bg-[var(--bg-hover)]"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={t.done}
+                          onChange={() => handleToggleTask(t)}
+                          className="rounded border-zinc-400 shrink-0"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            activateNavItem({ kind: "task", item: t })
+                          }
+                          className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left"
+                        >
+                          <span
+                            className={`text-sm truncate ${
+                              t.done
+                                ? "line-through text-[var(--text-muted)]"
+                                : "text-[var(--text-primary)] font-medium"
+                            }`}
+                          >
+                            {cleanTaskTitle(t.title)}
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] shrink-0">
+                            {t.assignee && <span>@{t.assignee}</span>}
+                            {t.due_date && (
+                              <span className="font-mono">{t.due_date}</span>
+                            )}
+                            <CheckSquare className="w-3.5 h-3.5 text-indigo-500" />
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

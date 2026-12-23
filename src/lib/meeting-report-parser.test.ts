@@ -209,4 +209,58 @@ describe("ChatGPT Meeting Report Parser & Importer", () => {
     assert.ok(tasks.length > 0);
     assert.ok(tasks.every((t) => t.project_id === project.id));
   });
+
+  it("parses plain-text ChatGPT web UI copy with unnumbered headings, tab tables, and colon subheadings", () => {
+    const chatGptCopy = `Executive Meeting Report
+Q2 API Reliability Review
+
+Meeting Information
+Topic: Q2 API Reliability Review
+Date: 2026-12-22
+Duration: 45 minutes
+Participants: Elena Vance, Marcus Lee
+
+Meeting Summary
+Executive Summary: Reviewed p99 latency regressions and rollout plan.
+Key Outcomes:
+• Agreed to cap batch size at 50 items.
+• Canary dashboard is live.
+Primary Blockers:
+• Waiting on Redis cluster quota increase.
+
+Action Items
+Action Item\tOwner\tDue Date\tStatus\tBlocker
+Increase Redis pool size\tMarcus Lee\t2026-12-29\tIn progress\tWaiting on quota ticket
+Publish latency runbook\tElena Vance\t2026-12-24\tDone\tNone
+
+Decisions
+- D-001: Cap batch size at 50 items for Q2.
+- D-002: Move canary alerts to #oncall-api.
+`;
+
+    const parsed = parseMeetingReport(chatGptCopy);
+    assert.equal(parsed.title, "Q2 API Reliability Review");
+    assert.equal(parsed.date, "2026-12-22");
+    assert.equal(parsed.duration, "45 minutes");
+    assert.deepEqual(parsed.participants, ["Elena Vance", "Marcus Lee"]);
+    assert.deepEqual(parsed.executiveSummary, [
+      "Reviewed p99 latency regressions and rollout plan.",
+    ]);
+    assert.deepEqual(parsed.keyOutcomes, [
+      "Agreed to cap batch size at 50 items.",
+      "Canary dashboard is live.",
+    ]);
+    assert.deepEqual(parsed.primaryBlocker, [
+      "Waiting on Redis cluster quota increase.",
+    ]);
+    assert.equal(parsed.actionItems.length, 2);
+    assert.equal(parsed.actionItems[0].id, "A-001");
+    assert.equal(parsed.actionItems[0].title, "Increase Redis pool size");
+    assert.equal(parsed.actionItems[0].owner, "Marcus Lee");
+    assert.equal(parsed.actionItems[0].blocker, "Waiting on quota ticket");
+    assert.equal(parsed.actionItems[1].done, true);
+    assert.equal(parsed.actionItems[1].blocker, "");
+    assert.equal(parsed.decisions.length, 2);
+    assert.equal(parsed.decisions[0].id, "D-001");
+  });
 });

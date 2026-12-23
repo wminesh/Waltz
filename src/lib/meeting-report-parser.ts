@@ -46,7 +46,74 @@ export interface ParsedMeetingReport {
   extraSectionsMarkdown: string;
 }
 
-const SECTION_HEADER_RE = /^(?:#{1,3}\s*)?(\d+)\.\s+(.+)$/;
+type SectionRole =
+  | "info"
+  | "actions"
+  | "summary"
+  | "outcomes"
+  | "blockers"
+  | "decisions"
+  | "agreements"
+  | "options"
+  | "risks"
+  | "dependencies"
+  | "demo"
+  | "traceability";
+
+const SECTION_HEADER_RE =
+  /^(?:#{1,4}\s*)?(?:\*\*)?(\d+)\.\s+(.+?)(?:\*\*)?:?$/;
+
+const UNNUMBERED_SECTION_RE = /^(?:#{1,4}\s+(.+)|\*\*([^*\n]+?)\*\*:?)$/;
+
+function stripMarkdownDecorators(s: string): string {
+  return s
+    .replace(/^#{1,4}\s*/, "")
+    .replace(/\*\*/g, "")
+    .replace(/__/g, "")
+    .replace(/:$/, "")
+    .trim();
+}
+
+function classifySection(heading: string, num?: number): SectionRole | null {
+  const h = stripMarkdownDecorators(heading).toLowerCase();
+  if (/^(?:meeting info(?:rmation)?|meeting details|overview & metadata)$/.test(h)) {
+    return "info";
+  }
+  if (/^(?:action items?(?:\s+summary)?|next steps|follow-?ups?)$/.test(h)) {
+    return "actions";
+  }
+  if (/^(?:meeting summary|executive summary)$/.test(h)) return "summary";
+  if (/^(?:key )?outcomes?$/.test(h)) return "outcomes";
+  if (/^(?:primary |key )?blockers?(?:\s*&\s*issues)?$/.test(h)) {
+    return "blockers";
+  }
+  if (/^(?:key )?decisions?$/.test(h)) return "decisions";
+  if (/^working agreements?$/.test(h)) return "agreements";
+  if (/^options discussed$/.test(h)) return "options";
+  if (/^risks?(?:\s*&\s*mitigations?)?$/.test(h)) return "risks";
+  if (/^dependencies?$/.test(h)) return "dependencies";
+  if (/^demo details?$/.test(h)) return "demo";
+  if (/^(?:source(?:\s*(?:&|\/|and)\s*traceability)?|traceability)$/.test(h)) {
+    return "traceability";
+  }
+
+  if (num !== undefined) {
+    const byNum: Record<number, SectionRole> = {
+      1: "info",
+      2: "actions",
+      3: "summary",
+      4: "decisions",
+      5: "agreements",
+      6: "options",
+      7: "risks",
+      8: "dependencies",
+      9: "demo",
+      10: "traceability",
+    };
+    return byNum[num] ?? null;
+  }
+  return null;
+}
 
 function normalizeText(raw: string): string {
   return raw
@@ -57,13 +124,13 @@ function normalizeText(raw: string): string {
 
 function splitSections(text: string): {
   preamble: string[];
-  sections: Map<number, { heading: string; lines: string[] }>;
+  sections: Map<SectionRole, { heading: string; lines: string[] }>;
 } {
   const lines = normalizeText(text).split("\n");
   const preamble: string[] = [];
-  const sections = new Map<number, { heading: string; lines: string[] }>();
+  const sections = new Map<SectionRole, { heading: string; lines: string[] }>();
 
-  let currentNum: number | null = null;
+  let currentRole: SectionRole | null = null;
   for (const rawLine of lines) {
     const line = rawLine.trim();
     const match = SECTION_HEADER_RE.exec(line);
@@ -71,15 +138,47 @@ function splitSections(text: string): {
       const num = Number(match[1]);
       // Only treat top-level 1..20 as numbered sections (not 9.1, 9.2)
       if (num >= 1 && num <= 20 && !/^\d+\.\d+/.test(line)) {
-        currentNum = num;
-        sections.set(num, { heading: match[2].trim(), lines: [] });
+        const role = classifySection(match[2], num);
+        if (role) {
+          currentRole = role;
+          if (!sections.has(role)) {
+            sections.set(role, { heading: match[2].trim(), lines: [] });
+          }
+          continue;
+        }
+      }
+    }
+
+    // Also match unnumbered headings like "## Action Items" or "**Key Outcomes**"
+    // (skip subheadings inside Meeting Summary so they stay inside sec3)
+    const unnumbered = UNNUMBERED_SECTION_RE.exec(line);
+    const plainHeadingRole =
+      !unnumbered && line.length <= 45 && !line.includes("\t") && !line.includes("|")
+        ? classifySection(line)
+        : null;
+    const candidateHeading = unnumbered
+      ? (unnumbered[1] || unnumbered[2] || "").trim()
+      : plainHeadingRole
+        ? line
+        : "";
+    if (candidateHeading) {
+      const role = classifySection(candidateHeading);
+      const isSummarySubheading =
+        currentRole === "summary" &&
+        (role === "summary" || role === "outcomes" || role === "blockers");
+      if (role && !isSummarySubheading) {
+        currentRole = role;
+        if (!sections.has(role)) {
+          sections.set(role, { heading: candidateHeading, lines: [] });
+        }
         continue;
       }
     }
-    if (currentNum === null) {
+
+    if (currentRole === null) {
       if (line) preamble.push(line);
     } else {
-      sections.get(currentNum)!.lines.push(line);
+      sections.get(currentRole)!.lines.push(line);
     }
   }
 
@@ -105,6 +204,22 @@ function parseTabTable(lines: string[]): string[][] | null {
   const tabLines = lines.filter((l) => l.includes("\t"));
   if (tabLines.length < 2) return null;
   return tabLines.map((l) => l.split("\t").map((c) => c.trim()));
+}
+
+function parseStructuredTable(lines: string[]): {
+  headers: string[];
+  rows: string[][];
+} | null {
+  const nonEmpty = lines.map((l) => l.trim()).filter(Boolean);
+  const pipe = parsePipeTable(nonEmpty);
+  if (pipe) {
+    return { headers: pipe[0], rows: pipe.slice(1) };
+  }
+  const tab = parseTabTable(nonEmpty);
+  if (tab) {
+    return { headers: tab[0], rows: tab.slice(1) };
+  }
+  return null;
 }
 
 function parseTableRows(
@@ -236,7 +351,7 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
   let duration = "";
   let participants: string[] = [];
 
-  const sec1 = sections.get(1);
+  const sec1 = sections.get("info");
   if (sec1) {
     const lines = sec1.lines.filter(Boolean);
     const pipe = parsePipeTable(lines);
@@ -246,7 +361,7 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
       for (const row of rows) {
         const key = (row[0] || "").toLowerCase();
         const val = (row[1] || "").trim();
-        if (key.includes("topic") || key.includes("meeting name")) topic = val;
+        if (key.includes("topic") || key.includes("meeting name") || key === "meeting") topic = val;
         else if (key.includes("date")) rawDate = val;
         else if (key.includes("duration")) duration = val;
         else if (key.includes("participant") || key.includes("attendee")) {
@@ -258,9 +373,24 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
       }
     } else {
       for (let i = 0; i < lines.length; i++) {
-        const key = lines[i].toLowerCase();
+        const lineClean = stripMarkdownDecorators(lines[i]);
+        const colonIdx = lineClean.indexOf(":");
+        if (colonIdx > 0 && colonIdx < 32) {
+          const key = lineClean.slice(0, colonIdx).toLowerCase();
+          const val = lineClean.slice(colonIdx + 1).trim();
+          if (val) {
+            if (key.includes("topic") || key.includes("meeting name") || key === "meeting") topic = val;
+            else if (key.includes("date")) rawDate = val;
+            else if (key.includes("duration")) duration = val;
+            else if (key.includes("participant") || key.includes("attendee")) {
+              participants = val.split(/,\s*/).map((s) => s.trim()).filter(Boolean);
+            }
+            continue;
+          }
+        }
+        const key = lineClean.toLowerCase();
         const val = (lines[i + 1] || "").trim();
-        if (key.includes("topic") || key.includes("meeting name")) {
+        if (key.includes("topic") || key.includes("meeting name") || key === "meeting") {
           topic = val;
           i++;
         } else if (key.includes("date & time") || key === "date") {
@@ -283,7 +413,7 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
   // 10. Source / Traceability (parse early to enrich decisions)
   const traceability: Record<string, string> = {};
   let sourceName = "";
-  const sec10 = sections.get(10);
+  const sec10 = sections.get("traceability");
   if (sec10) {
     const sourceLine = sec10.lines.find((l) => /^source:/i.test(l));
     if (sourceLine) {
@@ -301,31 +431,119 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
 
   // 2. Action Item Summary
   const actionItems: ParsedActionItem[] = [];
-  const sec2 = sections.get(2);
+  const sec2 = sections.get("actions");
   if (sec2) {
-    const rows = parseTableRows(sec2.lines, 7, {
-      idPattern: /^A-\d+$/i,
-    });
-    for (const row of rows) {
-      const [id, title, owner, dueDateRaw, status, blocker, linkedRaw] = row;
-      if (!title) continue;
-      const dueDate = normalizeDate(dueDateRaw);
-      const linkedDecisions = linkedRaw
-        ? linkedRaw
-            .split(/[,\s]+/)
-            .map((s) => s.trim())
-            .filter((s) => /^D-\d+$/i.test(s))
-        : [];
-      actionItems.push({
-        id: id.toUpperCase(),
-        title,
-        owner: /not stated|unassigned|none/i.test(owner) ? "" : owner,
-        dueDate,
-        status: status || "Open",
-        done: mapActionDone(status || ""),
-        blocker: /none/i.test(blocker) ? "" : blocker,
-        linkedDecisions,
+    const structured = parseStructuredTable(sec2.lines);
+    if (structured) {
+      const hLower = structured.headers.map((h) => h.toLowerCase());
+      const findCol = (re: RegExp) => hLower.findIndex((h) => re.test(h));
+      const idxId = findCol(/^id$/);
+      const idxTitle = findCol(/action|task|item|description/);
+      const idxOwner = findCol(/owner|assignee|who|responsible/);
+      const idxDue = findCol(/due|deadline|date/);
+      const idxStatus = findCol(/status|state/);
+      const idxBlocker = findCol(/blocker|dependency/);
+      const idxLinked = findCol(/linked|decision/);
+
+      structured.rows.forEach((row, rIdx) => {
+        const title =
+          (idxTitle >= 0 ? row[idxTitle] : row[1] || row[0])?.trim() || "";
+        if (!title) return;
+        const rawId = idxId >= 0 ? row[idxId] : row[0];
+        const id = /^A-\d+$/i.test(rawId || "")
+          ? rawId.toUpperCase()
+          : `A-${String(rIdx + 1).padStart(3, "0")}`;
+        const ownerRaw = (idxOwner >= 0 ? row[idxOwner] : row[2] || "").trim();
+        const dueRaw = (idxDue >= 0 ? row[idxDue] : row[3] || "").trim();
+        const statusRaw = (idxStatus >= 0 ? row[idxStatus] : row[4] || "").trim();
+        const blockerRaw = (
+          idxBlocker >= 0 ? row[idxBlocker] : row[5] || ""
+        ).trim();
+        const linkedRaw = (
+          idxLinked >= 0 ? row[idxLinked] : row[6] || ""
+        ).trim();
+
+        const linkedDecisions = linkedRaw
+          ? linkedRaw
+              .split(/[,\s]+/)
+              .map((s) => s.trim())
+              .filter((s) => /^D-\d+$/i.test(s))
+          : [];
+        actionItems.push({
+          id,
+          title,
+          owner: /^(not stated|unassigned|none|n\/a|-|—)$/i.test(ownerRaw)
+            ? ""
+            : ownerRaw,
+          dueDate: normalizeDate(dueRaw),
+          status: statusRaw || "Open",
+          done: mapActionDone(statusRaw),
+          blocker: /^(none|none identified|n\/a|na|—|-)$/i.test(blockerRaw)
+            ? ""
+            : blockerRaw,
+          linkedDecisions,
+        });
       });
+    } else {
+      const rows = parseTableRows(sec2.lines, 7, {
+        idPattern: /^A-\d+$/i,
+      });
+      if (rows.length > 0) {
+        for (const row of rows) {
+          const [id, title, owner, dueDateRaw, status, blocker, linkedRaw] =
+            row;
+          if (!title) continue;
+          const dueDate = normalizeDate(dueDateRaw);
+          const linkedDecisions = linkedRaw
+            ? linkedRaw
+                .split(/[,\s]+/)
+                .map((s) => s.trim())
+                .filter((s) => /^D-\d+$/i.test(s))
+            : [];
+          actionItems.push({
+            id: id.toUpperCase(),
+            title,
+            owner: /^(not stated|unassigned|none|n\/a|-|—)$/i.test(owner)
+              ? ""
+              : owner,
+            dueDate,
+            status: status || "Open",
+            done: mapActionDone(status || ""),
+            blocker: /^(none|none identified|n\/a|na|—|-)$/i.test(blocker)
+              ? ""
+              : blocker,
+            linkedDecisions,
+          });
+        }
+      } else {
+        // Fallback: bulleted / checkbox action items
+        let count = 0;
+        for (const rawLine of sec2.lines) {
+          const line = rawLine.trim();
+          if (!line) continue;
+          const cbMatch = /^[-*•]\s*\[([ xX])\]\s+(.+)$/.exec(line);
+          const bulletMatch = /^[-*•]\s+(.+)$/.exec(line);
+          const text = cbMatch?.[2] || bulletMatch?.[1];
+          if (!text) continue;
+          count++;
+          const done = cbMatch ? cbMatch[1].toLowerCase() === "x" : false;
+          const idMatch = /^(A-\d+)\s*[:—-]\s*(.+)$/i.exec(text);
+          const id = idMatch
+            ? idMatch[1].toUpperCase()
+            : `A-${String(count).padStart(3, "0")}`;
+          const title = (idMatch ? idMatch[2] : text).trim();
+          actionItems.push({
+            id,
+            title,
+            owner: "",
+            dueDate: "",
+            status: done ? "Done" : "Open",
+            done,
+            blocker: "",
+            linkedDecisions: [],
+          });
+        }
+      }
     }
   }
 
@@ -333,20 +551,41 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
   const executiveSummary: string[] = [];
   const keyOutcomes: string[] = [];
   const primaryBlocker: string[] = [];
-  const sec3 = sections.get(3);
+  const sec3 = sections.get("summary");
   if (sec3) {
     let bucket: "exec" | "outcomes" | "blocker" = "exec";
     for (const line of sec3.lines) {
       if (!line) continue;
-      if (/^#{0,3}\s*executive summary$/i.test(line)) {
+      const inlineMatch =
+        /^(?:#{1,4}\s*)?(?:\*\*|__)?(executive summary|summary|key outcomes?|outcomes?|primary blockers?|key blockers?|blockers?)(?:\*\*|__)?\s*:\s*(.+)$/i.exec(
+          line
+        );
+      if (inlineMatch) {
+        const label = inlineMatch[1].toLowerCase();
+        const rest = cleanBullet(inlineMatch[2]);
+        if (/outcome/.test(label)) {
+          bucket = "outcomes";
+          if (rest) keyOutcomes.push(rest);
+        } else if (/blocker/.test(label)) {
+          bucket = "blocker";
+          if (rest) primaryBlocker.push(rest);
+        } else {
+          bucket = "exec";
+          if (rest) executiveSummary.push(rest);
+        }
+        continue;
+      }
+
+      const headingOnly = stripMarkdownDecorators(line).toLowerCase();
+      if (/^(executive )?summary$/.test(headingOnly)) {
         bucket = "exec";
         continue;
       }
-      if (/^#{0,3}\s*key outcomes$/i.test(line)) {
+      if (/^(key )?outcomes?$/.test(headingOnly)) {
         bucket = "outcomes";
         continue;
       }
-      if (/^#{0,3}\s*primary blocker$/i.test(line)) {
+      if (/^(primary |key )?blockers?$/.test(headingOnly)) {
         bucket = "blocker";
         continue;
       }
@@ -358,34 +597,109 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
     }
   }
 
+  const secOutcomes = sections.get("outcomes");
+  if (secOutcomes) {
+    for (const line of secOutcomes.lines) {
+      if (line) keyOutcomes.push(cleanBullet(line));
+    }
+  }
+
+  const secBlockers = sections.get("blockers");
+  if (secBlockers) {
+    for (const line of secBlockers.lines) {
+      if (line) primaryBlocker.push(cleanBullet(line));
+    }
+  }
+
   // 4. Decisions
   const decisions: ParsedDecisionItem[] = [];
-  const sec4 = sections.get(4);
+  const sec4 = sections.get("decisions");
   if (sec4) {
-    const rows = parseTableRows(sec4.lines, 4, {
-      idPattern: /^D-\d+$/i,
-    });
-    for (const row of rows) {
-      const [id, text, dependenciesRisks, status] = row;
-      if (!text) continue;
-      const upperId = id.toUpperCase();
-      decisions.push({
-        id: upperId,
-        title: makeDecisionTitle(upperId, text),
-        dependenciesRisks: /none/i.test(dependenciesRisks)
-          ? ""
-          : dependenciesRisks,
-        status: status || "Proposed",
-        mappedStatus: mapDecisionStatus(status || ""),
-        evidence: traceability[upperId] || "",
+    const structured = parseStructuredTable(sec4.lines);
+    if (structured) {
+      const hLower = structured.headers.map((h) => h.toLowerCase());
+      const findCol = (re: RegExp) => hLower.findIndex((h) => re.test(h));
+      const idxId = findCol(/^id$/);
+      const idxText = findCol(/decision|summary|description/);
+      const idxDeps = findCol(/dependenc|risk/);
+      const idxStatus = findCol(/status|state/);
+
+      structured.rows.forEach((row, rIdx) => {
+        const text =
+          (idxText >= 0 ? row[idxText] : row[1] || row[0])?.trim() || "";
+        if (!text) return;
+        const rawId = idxId >= 0 ? row[idxId] : row[0];
+        const upperId = /^D-\d+$/i.test(rawId || "")
+          ? rawId.toUpperCase()
+          : `D-${String(rIdx + 1).padStart(3, "0")}`;
+        const depsRaw = (idxDeps >= 0 ? row[idxDeps] : row[2] || "").trim();
+        const statusRaw = (
+          idxStatus >= 0 ? row[idxStatus] : row[3] || ""
+        ).trim();
+        decisions.push({
+          id: upperId,
+          title: makeDecisionTitle(upperId, text),
+          dependenciesRisks: /^(none|none identified|n\/a|na|—|-)$/i.test(
+            depsRaw
+          )
+            ? ""
+            : depsRaw,
+          status: statusRaw || "Proposed",
+          mappedStatus: mapDecisionStatus(statusRaw),
+          evidence: traceability[upperId] || "",
+        });
       });
+    } else {
+      const rows = parseTableRows(sec4.lines, 4, {
+        idPattern: /^D-\d+$/i,
+      });
+      if (rows.length > 0) {
+        for (const row of rows) {
+          const [id, text, dependenciesRisks, status] = row;
+          if (!text) continue;
+          const upperId = id.toUpperCase();
+          decisions.push({
+            id: upperId,
+            title: makeDecisionTitle(upperId, text),
+            dependenciesRisks: /^(none|none identified|n\/a|na|—|-)$/i.test(
+              dependenciesRisks
+            )
+              ? ""
+              : dependenciesRisks,
+            status: status || "Proposed",
+            mappedStatus: mapDecisionStatus(status || ""),
+            evidence: traceability[upperId] || "",
+          });
+        }
+      } else {
+        let count = 0;
+        for (const rawLine of sec4.lines) {
+          const bulletMatch = /^[-*•]\s+(.+)$/.exec(rawLine.trim());
+          if (!bulletMatch) continue;
+          count++;
+          const text = bulletMatch[1].trim();
+          const idMatch = /^(D-\d+)\s*[:—-]\s*(.+)$/i.exec(text);
+          const upperId = idMatch
+            ? idMatch[1].toUpperCase()
+            : `D-${String(count).padStart(3, "0")}`;
+          const bodyText = (idMatch ? idMatch[2] : text).trim();
+          decisions.push({
+            id: upperId,
+            title: makeDecisionTitle(upperId, bodyText),
+            dependenciesRisks: "",
+            status: "Proposed",
+            mappedStatus: "proposed",
+            evidence: traceability[upperId] || "",
+          });
+        }
+      }
     }
   }
 
   // 5. Working Agreements
   const workingAgreements: Array<{ id: string; agreement: string; notes: string }> =
     [];
-  const sec5 = sections.get(5);
+  const sec5 = sections.get("agreements");
   if (sec5) {
     const rows = parseTableRows(sec5.lines, 3, {
       idPattern: /^WA-\d+$/i,
@@ -404,7 +718,7 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
     cons: string;
     constraints: string;
   }> = [];
-  const sec6 = sections.get(6);
+  const sec6 = sections.get("options");
   if (sec6) {
     const rows = parseTableRows(sec6.lines, 4, {
       headerKeywords: ["Option"],
@@ -418,7 +732,7 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
 
   // 7. Risks
   const risks: Array<{ risk: string; impact: string }> = [];
-  const sec7 = sections.get(7);
+  const sec7 = sections.get("risks");
   if (sec7) {
     const rows = parseTableRows(sec7.lines, 2, {
       headerKeywords: ["Risk"],
@@ -430,7 +744,7 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
 
   // 8. Dependencies
   const dependencies: Array<{ dependency: string; affects: string }> = [];
-  const sec8 = sections.get(8);
+  const sec8 = sections.get("dependencies");
   if (sec8) {
     const rows = parseTableRows(sec8.lines, 2, {
       headerKeywords: ["Dependency"],
@@ -473,7 +787,7 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
           .join("\n")
     );
   }
-  const sec9 = sections.get(9);
+  const sec9 = sections.get("demo");
   if (sec9 && sec9.lines.some(Boolean)) {
     extraParts.push(
       "### Demo Details\n" +

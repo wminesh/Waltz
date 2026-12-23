@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { importAllJson, type JsonImportPayload } from "@/lib/db";
+import type { ImportEntityResolution } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,15 @@ export async function POST(req: NextRequest) {
     const payload: JsonImportPayload =
       body && body.data && typeof body.data === "object" ? body.data : body;
 
-    const result = importAllJson(payload, { mode });
+    const resolutions =
+      body &&
+      body.resolutions &&
+      typeof body.resolutions === "object" &&
+      !Array.isArray(body.resolutions)
+        ? (body.resolutions as Record<string, ImportEntityResolution>)
+        : undefined;
+
+    const result = importAllJson(payload, { mode, resolutions });
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
     return NextResponse.json(

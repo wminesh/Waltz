@@ -6,10 +6,10 @@ import { useRouter } from "next/navigation";
 import { useApp } from "@/components/ThemeProvider";
 import { buildTeamsChatUrl, resolveStakeholderTeamsInput } from "@/lib/teams";
 import type { Entity } from "@/lib/types";
-import { MessageSquare, Plus, Users } from "lucide-react";
+import { ClipboardList, MessageSquare, Plus, Users } from "lucide-react";
 
 export default function StakeholdersPage() {
-  const { refreshTick, triggerRefresh } = useApp();
+  const { refreshTick, triggerRefresh, openStakeholderPrep } = useApp();
   const router = useRouter();
   const [stakeholders, setStakeholders] = useState<Entity[]>([]);
   const [query, setQuery] = useState("");
@@ -18,6 +18,7 @@ export default function StakeholdersPage() {
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [team, setTeam] = useState("");
+  const [email, setEmail] = useState("");
   const [teamsLink, setTeamsLink] = useState("");
 
   const load = useCallback(async () => {
@@ -45,7 +46,8 @@ export default function StakeholdersPage() {
         meta: {
           role: role.trim(),
           team: team.trim(),
-          teamsLink: teamsLink.trim(),
+          email: email.trim() || undefined,
+          teamsLink: teamsLink.trim() || undefined,
         },
         body: "",
       }),
@@ -56,6 +58,7 @@ export default function StakeholdersPage() {
       setName("");
       setRole("");
       setTeam("");
+      setEmail("");
       setTeamsLink("");
       triggerRefresh();
       router.push(`/entity/${entity.id}`);
@@ -131,10 +134,17 @@ export default function StakeholdersPage() {
                 className="rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
               />
               <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Email ID (links to Teams)"
+                className="rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
+              />
+              <input
                 value={teamsLink}
                 onChange={(e) => setTeamsLink(e.target.value)}
-                placeholder="Teams link or email/UPN (optional)"
-                className="rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
+                placeholder="Custom Teams URL (optional)"
+                className="rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs sm:col-span-2"
               />
             </div>
             <div className="flex justify-end gap-2">
@@ -206,8 +216,19 @@ export default function StakeholdersPage() {
                   </p>
                 )}
               </div>
-              {teamsUrl && (
-                <div className="pt-2 border-t flex justify-end">
+              <div className="pt-2 border-t flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openStakeholderPrep(s.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded border bg-[var(--bg-inset)] hover:border-[var(--border-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-text)] transition-colors"
+                >
+                  <ClipboardList className="w-3 h-3" />
+                  1:1 Prep
+                </button>
+                {teamsUrl && (
                   <a
                     href={teamsUrl}
                     target="_blank"
@@ -216,10 +237,10 @@ export default function StakeholdersPage() {
                     className="inline-flex items-center gap-1.5 rounded border bg-[var(--bg-inset)] hover:border-[var(--border-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
                   >
                     <MessageSquare className="w-3 h-3" />
-                    Message on Teams
+                    Teams
                   </a>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           );
         })}

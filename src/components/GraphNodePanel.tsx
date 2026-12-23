@@ -33,6 +33,8 @@ interface GraphNodePanelProps {
   visibleNodeIds: Set<string>;
   allProjects: Array<{ id: string; title: string }>;
   triageBusy: boolean;
+  focusMode?: "off" | "1hop" | "2hop";
+  onChangeFocusMode?: (mode: "off" | "1hop" | "2hop") => void;
   activeTag?: string;
   onSelectTag?: (tag: string) => void;
   onClose: () => void;
@@ -46,6 +48,8 @@ export function GraphNodePanel({
   visibleNodeIds,
   allProjects,
   triageBusy,
+  focusMode = "off",
+  onChangeFocusMode,
   activeTag,
   onSelectTag,
   onClose,
@@ -162,7 +166,7 @@ export function GraphNodePanel({
           {node.title}
         </h2>
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <Link
             href={`/entity/${node.id}`}
             className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
@@ -170,18 +174,38 @@ export function GraphNodePanel({
             Open {node.type}
             <ArrowUpRight className="w-3.5 h-3.5" />
           </Link>
-          {(node.type === "meeting" ||
-            node.type === "stakeholder" ||
-            node.type === "project") && (
-            <button
-              type="button"
-              onClick={() => setBriefingOpen(true)}
-              className="inline-flex items-center gap-1 rounded-md border bg-[var(--bg-card)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
-            >
-              <FileText className="w-3 h-3 text-indigo-500" />
-              Briefing
-            </button>
-          )}
+          <div className="flex items-center gap-1.5">
+            {onChangeFocusMode && (
+              <div className="inline-flex items-center rounded-md border bg-[var(--bg-inset)] p-0.5 text-[10px]">
+                {(["off", "1hop", "2hop"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => onChangeFocusMode(m)}
+                    className={`px-1.5 py-0.5 rounded font-medium transition-colors ${
+                      focusMode === m
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {m === "off" ? "All" : m}
+                  </button>
+                ))}
+              </div>
+            )}
+            {(node.type === "meeting" ||
+              node.type === "stakeholder" ||
+              node.type === "project") && (
+              <button
+                type="button"
+                onClick={() => setBriefingOpen(true)}
+                className="inline-flex items-center gap-1 rounded-md border bg-[var(--bg-card)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+              >
+                <FileText className="w-3 h-3 text-indigo-500" />
+                Briefing
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

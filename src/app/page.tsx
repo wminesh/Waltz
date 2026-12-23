@@ -19,8 +19,10 @@ import {
   AlertOctagon,
   Archive,
   ArrowRightLeft,
+  BellOff,
   Check,
   CheckSquare,
+  Clock,
   Edit3,
   FolderKanban,
   GitCommitHorizontal,
@@ -33,13 +35,24 @@ import {
 type FilterTab = "unprocessed" | "all" | "archived";
 
 export default function InboxPage() {
-  const { refreshTick, triggerRefresh } = useApp();
+  const { refreshTick, triggerRefresh, showUndoToast } = useApp();
   const router = useRouter();
   const [captures, setCaptures] = useState<Entity[]>([]);
   const [allEntities, setAllEntities] = useState<Entity[]>([]);
   const [openTasks, setOpenTasks] = useState<TaskItem[]>([]);
   const [tab, setTab] = useState<FilterTab>("unprocessed");
   const [tagFilter, setTagFilter] = useState<string>("");
+  const [snoozedNudges, setSnoozedNudges] = useState<Record<string, number>>(
+    () => {
+      if (typeof window === "undefined") return {};
+      try {
+        const raw = localStorage.getItem("waltz_snoozed_nudges");
+        return raw ? JSON.parse(raw) : {};
+      } catch {
+        return {};
+      }
+    }
+  );
 
   // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -228,9 +241,104 @@ export default function InboxPage() {
   };
 
   const handleDelete = async (id: string) => {
-    await fetch(`/api/entities/${id}`, { method: "DELETE" });
-    triggerRefresh();
+    const target = captures.find((c) => c.id === id);
+    const res = await fetch(`/api/entities/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      triggerRefresh();
+      showUndoToast(
+        `Moved "${target?.title || "capture"}" to Trash`,
+        async () => {
+          await fetch("/api/trash", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id, action: "restore" }),
+          });
+          triggerRefresh();
+        }
+      );
+    }
   };
+
+  const snoozeNudge = (nudgeKey: string) => {
+    const until = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const next = { ...snoozedNudges, [nudgeKey]: until };
+    setSnoozedNudges(next);
+    try {
+      localStorage.setItem("waltz_snoozed_nudges", JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const attentionNudges = useMemo(() => {
+    const nowMs = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const items: Array<{
+      key: string;
+      kind: "stale_project" | "stale_capture" | "blocker";
+      label: string;
+      detail: string;
+      href: string;
+    }> = [];
+
+    for (const p of projects) {
+      if (p.status === "blocked") {
+        items.push({
+          key: `blocked-proj-${p.id}`,
+          kind: "blocker",
+          label: p.title,
+          detail: "Blocked project",
+          href: `/entity/${p.id}`,
+        });
+      } else if (p.status === "in_progress") {
+        const ageDays = Math.floor(
+          (nowMs - new Date(p.updated_at).getTime()) / dayMs
+        );
+        if (ageDays > 14) {
+          items.push({
+            key: `stale-proj-${p.id}`,
+            kind: "stale_project",
+            label: p.title,
+            detail: `Stale (${ageDays}d since update)`,
+            href: `/entity/${p.id}`,
+          });
+        }
+      }
+    }
+
+    for (const c of captures) {
+      if (c.status === "unprocessed") {
+        const ageDays = Math.floor(
+          (nowMs - new Date(c.created_at).getTime()) / dayMs
+        );
+        if (ageDays > 7) {
+          items.push({
+            key: `stale-cap-${c.id}`,
+            kind: "stale_capture",
+            label: c.title,
+            detail: `Unprocessed (${ageDays}d old)`,
+            href: `/entity/${c.id}`,
+          });
+        }
+      }
+    }
+
+    for (let i = 0; i < meetingBlockers.length; i++) {
+      const mb = meetingBlockers[i];
+      items.push({
+        key: `mtg-blocker-${mb.meetingId}-${mb.blocker.slice(0, 24)}`,
+        kind: "blocker",
+        label: mb.blocker,
+        detail: `Blocker · ${mb.meetingTitle}`,
+        href: `/entity/${mb.meetingId}`,
+      });
+    }
+
+    return items.filter((item) => {
+      const snoozedUntil = snoozedNudges[item.key];
+      return !snoozedUntil || snoozedUntil < nowMs;
+    });
+  }, [projects, captures, meetingBlockers, snoozedNudges]);
 
   const handleSaveEdit = async (id: string) => {
     await fetch(`/api/entities/${id}`, {
@@ -298,6 +406,56 @@ export default function InboxPage() {
         captureRows={3}
         meetingRows={6}
       />
+
+      {/* Proactive Needs Attention Strip */}
+      {attentionNudges.length > 0 && (
+        <section className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-4 py-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-amber-600 dark:text-amber-400">
+              <Clock className="w-3.5 h-3.5" />
+              <span>Needs Attention ({attentionNudges.length})</span>
+            </div>
+            <span className="text-[11px] text-[var(--text-muted)]">
+              Stale projects (&gt;14d), aging inbox (&gt;7d) &amp; blockers
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {attentionNudges.slice(0, 6).map((nudge) => (
+              <div
+                key={nudge.key}
+                className="inline-flex items-center gap-2 rounded-md border bg-[var(--bg-card)] px-2.5 py-1.5 text-xs shadow-[var(--shadow-sm)]"
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                    nudge.kind === "blocker"
+                      ? "bg-rose-500"
+                      : nudge.kind === "stale_project"
+                        ? "bg-amber-500"
+                        : "bg-sky-500"
+                  }`}
+                />
+                <Link
+                  href={nudge.href}
+                  className="font-medium text-[var(--text-primary)] hover:text-[var(--accent-text)] truncate max-w-[200px]"
+                >
+                  {nudge.label}
+                </Link>
+                <span className="text-[10px] font-mono text-[var(--text-muted)]">
+                  {nudge.detail}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => snoozeNudge(nudge.key)}
+                  title="Snooze for 7 days"
+                  className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <BellOff className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 2-Column Daily Command Center */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

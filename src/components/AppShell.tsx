@@ -9,6 +9,8 @@ import { ImportMeetingModal } from "./ImportMeetingModal";
 import { ImportJsonModal } from "./ImportJsonModal";
 import { QuickCaptureModal } from "./QuickCaptureModal";
 import { AutoSaveIndicator } from "./AutoSaveIndicator";
+import { TrashDrawer } from "./TrashDrawer";
+import { StakeholderPrepDrawer } from "./StakeholderPrepDrawer";
 import {
   CalendarDays,
   CheckSquare,
@@ -40,6 +42,7 @@ interface MetaCounts {
     totalEntities: number;
     unprocessedCaptures: number;
     openTasks: number;
+    trashedEntities?: number;
   };
 }
 
@@ -59,6 +62,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setCmdOpen,
     setQuickCaptureOpen,
     setImportJsonOpen,
+    setTrashOpen,
+    undoToast,
+    dismissUndoToast,
     refreshTick,
     triggerRefresh,
   } = useApp();
@@ -337,6 +343,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span>Export Markdown ZIP</span>
               </a>
 
+              <div className="my-1 border-t border-[var(--border)]" />
+              <button
+                type="button"
+                onClick={() => {
+                  setDataMenuOpen(false);
+                  setTrashOpen(true);
+                }}
+                className="w-full flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Trash2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>Trash</span>
+                </span>
+                {(meta?.counts.trashedEntities ?? 0) > 0 && (
+                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-inset)] border text-[var(--text-muted)]">
+                    {meta?.counts.trashedEntities}
+                  </span>
+                )}
+              </button>
+
               {meta?.hasSampleData && (
                 <>
                   <div className="my-1 border-t border-[var(--border)]" />
@@ -419,6 +445,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <QuickCaptureModal />
       <ImportMeetingModal />
       <ImportJsonModal />
+      <TrashDrawer />
+      <StakeholderPrepDrawer />
+
+      {undoToast && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3 rounded-lg border bg-[var(--bg-elevated)] px-4 py-2.5 shadow-xl text-xs">
+          <span className="text-[var(--text-primary)] font-medium">
+            {undoToast.label}
+          </span>
+          <button
+            type="button"
+            onClick={async () => {
+              const fn = undoToast.onUndo;
+              dismissUndoToast();
+              await fn();
+            }}
+            className="rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] px-2.5 py-1 font-medium text-[var(--accent-fg)] transition-colors"
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            onClick={dismissUndoToast}
+            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
     </div>
   );
 }

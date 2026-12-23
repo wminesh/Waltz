@@ -6,6 +6,7 @@ import { MarkdownView } from "./MarkdownView";
 import { WikiEditor } from "./WikiEditor";
 import { BacklinksPanel } from "./BacklinksPanel";
 import { StatusBadge } from "./EntityBadge";
+import { MeetingEmailModal } from "./MeetingEmailModal";
 import type { Entity, EntityLink, EntityMeta, TaskItem } from "@/lib/types";
 import {
   AlertOctagon,
@@ -18,6 +19,7 @@ import {
   GitCommitHorizontal,
   Link2,
   ListChecks,
+  Mail,
   Plus,
   Save,
   ShieldAlert,
@@ -39,6 +41,7 @@ interface MeetingDetailViewProps {
   backlinks: EntityLink[];
   decisions: Entity[];
   projects: Entity[];
+  stakeholders: Entity[];
   entitiesByTitle: Map<string, Entity>;
   globalEditing: boolean;
   onPatchMeta: (metaPatch: Partial<EntityMeta>) => Promise<void>;
@@ -54,6 +57,7 @@ export function MeetingDetailView({
   backlinks,
   decisions,
   projects,
+  stakeholders,
   entitiesByTitle,
   globalEditing,
   onPatchMeta,
@@ -63,6 +67,7 @@ export function MeetingDetailView({
   onRefresh,
 }: MeetingDetailViewProps) {
   const [activeSection, setActiveSection] = useState<MeetingSection>("summary");
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   // Summary inline edit
   const [editingSummary, setEditingSummary] = useState(false);
@@ -99,6 +104,72 @@ export function MeetingDetailView({
   const [moreOpen, setMoreOpen] = useState(false);
   const [editingNotes, setEditingNotes] = useState(false);
   const [notesDraft, setNotesDraft] = useState(entity.body || "");
+
+  // One-click promotion tracking
+  const [promotedTasks, setPromotedTasks] = useState<
+    Record<string, { id: string; title: string }>
+  >({});
+  const [promotedDecisions, setPromotedDecisions] = useState<
+    Record<string, { id: string; title: string }>
+  >({});
+
+  const promoteToTask = async (
+    key: string,
+    titleText: string,
+    priority: "high" | "medium" | "low" = "high"
+  ) => {
+    const res = await fetch("/api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: titleText,
+        source_entity_id: entity.id,
+        project_id: entity.meta.projectId || null,
+        priority,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setPromotedTasks((prev) => ({
+        ...prev,
+        [key]: { id: data.task.id, title: data.task.title },
+      }));
+      onRefresh();
+    }
+  };
+
+  const promoteToDecision = async (
+    key: string,
+    titleText: string,
+    contextText: string
+  ) => {
+    const projectId = entity.meta.projectId || projects[0]?.id;
+    if (!projectId) return;
+    const res = await fetch("/api/entities", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "decision",
+        title: titleText,
+        status: "proposed",
+        meta: {
+          date: entity.meta.date || new Date().toISOString().slice(0, 10),
+          projectId,
+          meetingId: entity.id,
+          context: contextText,
+        },
+        body: `## Context\n${contextText}\n\nPromoted from [[${entity.title}]].\n`,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setPromotedDecisions((prev) => ({
+        ...prev,
+        [key]: { id: data.entity.id, title: data.entity.title },
+      }));
+      onRefresh();
+    }
+  };
 
   useEffect(() => {
     const sectionIds: MeetingSection[] = [
@@ -290,7 +361,7 @@ export function MeetingDetailView({
       {/* Sticky Quick-Jump Bar */}
       <nav
         aria-label="Meeting sections"
-        className="sticky top-0 z-10 -mx-1 px-1 py-2 bg-[var(--bg-app)]/90 backdrop-blur"
+        className="sticky top-0 z-10 -mx-1 px-1 py-2 bg-[var(--bg-app)]/90 backdrop-blur flex items-center justify-between gap-2 flex-wrap"
       >
         <div className="inline-flex flex-wrap rounded-lg border bg-[var(--bg-sidebar)] p-0.5">
           {(
@@ -321,7 +392,25 @@ export function MeetingDetailView({
             </button>
           ))}
         </div>
+
+        <button
+          type="button"
+          onClick={() => setEmailModalOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-lg border bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-xs"
+        >
+          <Mail className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+          Email Update
+        </button>
       </nav>
+
+      {emailModalOpen && (
+        <MeetingEmailModal
+          meeting={entity}
+          tasks={tasks}
+          stakeholders={stakeholders}
+          onClose={() => setEmailModalOpen(false)}
+        />
+      )}
 
       {/* 1. Summary */}
       <section
@@ -479,25 +568,49 @@ export function MeetingDetailView({
               </p>
             ) : (
               <ul className="space-y-2">
-                {blockers.map((item, idx) => (
-                  <li
-                    key={idx}
-                    className="group flex items-start justify-between gap-2 text-xs text-[var(--text-primary)]"
-                  >
-                    <span className="flex items-start gap-2">
-                      <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0" />
-                      <span>{item}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveBlocker(idx)}
-                      title="Remove blocker"
-                      className="opacity-0 group-hover:opacity-100 p-0.5 text-[var(--text-muted)] hover:text-rose-500"
+                {blockers.map((item, idx) => {
+                  const key = `blocker-${idx}`;
+                  const promoted = promotedTasks[key];
+                  return (
+                    <li
+                      key={idx}
+                      className="group flex items-start justify-between gap-2 text-xs text-[var(--text-primary)]"
                     >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </li>
-                ))}
+                      <span className="flex items-start gap-2 min-w-0">
+                        <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0" />
+                        <span>{item}</span>
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {promoted ? (
+                          <Link
+                            href="/tasks"
+                            className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400"
+                          >
+                            Task created →
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              promoteToTask(key, `Resolve blocker: ${item}`, "high")
+                            }
+                            className="opacity-0 group-hover:opacity-100 rounded border bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] transition-opacity"
+                          >
+                            Promote → Task
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBlocker(idx)}
+                          title="Remove blocker"
+                          className="opacity-0 group-hover:opacity-100 p-0.5 text-[var(--text-muted)] hover:text-rose-500"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
             <form onSubmit={handleAddBlocker} className="flex gap-2 pt-1">
@@ -782,30 +895,89 @@ export function MeetingDetailView({
               <p className="text-xs text-[var(--text-muted)]">No risks noted.</p>
             ) : (
               <ul className="space-y-2">
-                {risks.map((r, idx) => (
-                  <li
-                    key={idx}
-                    className="group flex items-start justify-between gap-2 text-xs"
-                  >
-                    <div>
-                      <span className="font-medium text-[var(--text-primary)]">
-                        {r.risk}
-                      </span>
-                      {r.impact && (
-                        <p className="text-[11px] text-[var(--text-muted)]">
-                          Impact: {r.impact}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveRisk(idx)}
-                      className="opacity-0 group-hover:opacity-100 p-0.5 text-[var(--text-muted)] hover:text-rose-500"
+                {risks.map((r, idx) => {
+                  const taskKey = `risk-task-${idx}`;
+                  const decKey = `risk-dec-${idx}`;
+                  const pTask = promotedTasks[taskKey];
+                  const pDec = promotedDecisions[decKey];
+                  const canCreateDec = Boolean(
+                    entity.meta.projectId || projects[0]?.id
+                  );
+                  return (
+                    <li
+                      key={idx}
+                      className="group flex items-start justify-between gap-2 text-xs"
                     >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </li>
-                ))}
+                      <div className="min-w-0">
+                        <span className="font-medium text-[var(--text-primary)]">
+                          {r.risk}
+                        </span>
+                        {r.impact && (
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            Impact: {r.impact}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {pTask ? (
+                          <Link
+                            href="/tasks"
+                            className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400"
+                          >
+                            Task →
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              promoteToTask(
+                                taskKey,
+                                `Mitigate risk: ${r.risk}`,
+                                "medium"
+                              )
+                            }
+                            className="opacity-0 group-hover:opacity-100 rounded border bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] transition-opacity"
+                          >
+                            → Task
+                          </button>
+                        )}
+                        {pDec ? (
+                          <Link
+                            href={`/entity/${pDec.id}`}
+                            className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400"
+                          >
+                            Decision →
+                          </Link>
+                        ) : (
+                          canCreateDec && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                promoteToDecision(
+                                  decKey,
+                                  `Decision on risk: ${r.risk}`,
+                                  r.impact
+                                    ? `${r.risk} (Impact: ${r.impact})`
+                                    : r.risk
+                                )
+                              }
+                              className="opacity-0 group-hover:opacity-100 rounded border bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] transition-opacity"
+                            >
+                              → Decision
+                            </button>
+                          )
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveRisk(idx)}
+                          className="opacity-0 group-hover:opacity-100 p-0.5 text-[var(--text-muted)] hover:text-rose-500"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -945,16 +1117,57 @@ export function MeetingDetailView({
                   Options Discussed
                 </h3>
                 <div className="space-y-2 text-xs">
-                  {optionsDiscussed.map((o, i) => (
-                    <div key={i} className="rounded-lg border bg-[var(--bg-app)] p-2.5">
-                      <div className="font-medium">{o.option}</div>
-                      <div className="text-[11px] text-[var(--text-muted)] mt-1 space-y-0.5">
-                        {o.pros && <div>Pros: {o.pros}</div>}
-                        {o.cons && <div>Cons: {o.cons}</div>}
-                        {o.constraints && <div>Constraints: {o.constraints}</div>}
+                  {optionsDiscussed.map((o, i) => {
+                    const decKey = `option-dec-${i}`;
+                    const pDec = promotedDecisions[decKey];
+                    const canCreateDec = Boolean(
+                      entity.meta.projectId || projects[0]?.id
+                    );
+                    return (
+                      <div key={i} className="group rounded-lg border bg-[var(--bg-app)] p-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-medium">{o.option}</div>
+                          {pDec ? (
+                            <Link
+                              href={`/entity/${pDec.id}`}
+                              className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400 shrink-0"
+                            >
+                              Decision created →
+                            </Link>
+                          ) : (
+                            canCreateDec && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  promoteToDecision(
+                                    decKey,
+                                    o.option,
+                                    [
+                                      o.pros ? `Pros: ${o.pros}` : "",
+                                      o.cons ? `Cons: ${o.cons}` : "",
+                                      o.constraints
+                                        ? `Constraints: ${o.constraints}`
+                                        : "",
+                                    ]
+                                      .filter(Boolean)
+                                      .join("\n")
+                                  )
+                                }
+                                className="opacity-0 group-hover:opacity-100 rounded border bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] shrink-0 transition-opacity"
+                              >
+                                Promote → Decision
+                              </button>
+                            )
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)] mt-1 space-y-0.5">
+                          {o.pros && <div>Pros: {o.pros}</div>}
+                          {o.cons && <div>Cons: {o.cons}</div>}
+                          {o.constraints && <div>Constraints: {o.constraints}</div>}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

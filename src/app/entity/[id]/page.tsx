@@ -28,17 +28,20 @@ import {
 import {
   ArrowLeft,
   Check,
+  ClipboardList,
   ClipboardPaste,
   Edit3,
   Eye,
   FileText,
   MessageSquare,
+  Plus,
   Save,
   Trash2,
 } from "lucide-react";
 
 type ProjectSection =
   | "overview"
+  | "slices"
   | "tasks"
   | "decisions"
   | "meetings"
@@ -46,6 +49,7 @@ type ProjectSection =
 
 const PROJECT_SECTIONS: ProjectSection[] = [
   "overview",
+  "slices",
   "tasks",
   "decisions",
   "meetings",
@@ -55,7 +59,13 @@ const PROJECT_SECTIONS: ProjectSection[] = [
 export default function EntityDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { refreshTick, triggerRefresh, openImportMeeting } = useApp();
+  const {
+    refreshTick,
+    triggerRefresh,
+    openImportMeeting,
+    openStakeholderPrep,
+    showUndoToast,
+  } = useApp();
 
   const [entity, setEntity] = useState<Entity | null>(null);
   const [backlinks, setBacklinks] = useState<EntityLink[]>([]);
@@ -73,8 +83,15 @@ export default function EntityDetailPage() {
   const [meta, setMeta] = useState<EntityMeta>({});
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [editingEmail, setEditingEmail] = useState(false);
+  const [emailDraft, setEmailDraft] = useState("");
   const [activeSection, setActiveSection] = useState<ProjectSection>("overview");
   const [briefingOpen, setBriefingOpen] = useState(false);
+  const [addingSlice, setAddingSlice] = useState(false);
+  const [sliceTitle, setSliceTitle] = useState("");
+  const [sliceSummary, setSliceSummary] = useState("");
+  const [sliceHorizon, setSliceHorizon] = useState<ProjectHorizon>("now");
+  const [sliceQuarter, setSliceQuarter] = useState("Q1 2027");
   const manualScrollLockRef = useRef<number>(0);
 
   const load = useCallback(async () => {
@@ -165,6 +182,45 @@ export default function EntityDetailPage() {
     [allEntities]
   );
 
+  const projectSlices = useMemo(() => {
+    if (!entity || entity.type !== "project") return [];
+    return projects.filter((p) => p.meta.parentProjectId === entity.id);
+  }, [entity, projects]);
+
+  const parentProject = useMemo(() => {
+    if (!entity || entity.type !== "project" || !entity.meta.parentProjectId) {
+      return null;
+    }
+    return projects.find((p) => p.id === entity.meta.parentProjectId) || null;
+  }, [entity, projects]);
+
+  const handleCreateSlice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!entity || !sliceTitle.trim()) return;
+    const res = await fetch("/api/entities", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "project",
+        title: sliceTitle.trim(),
+        status: "planned",
+        horizon: sliceHorizon,
+        quarter: sliceQuarter,
+        meta: {
+          parentProjectId: entity.id,
+          summary: sliceSummary.trim(),
+        },
+        body: sliceSummary.trim() ? `## Summary\n${sliceSummary.trim()}\n` : "",
+      }),
+    });
+    if (res.ok) {
+      setSliceTitle("");
+      setSliceSummary("");
+      setAddingSlice(false);
+      triggerRefresh();
+    }
+  };
+
   const meetingDecisions = useMemo(() => {
     if (!entity || entity.type !== "meeting") return [];
     return allEntities.filter(
@@ -213,9 +269,24 @@ export default function EntityDetailPage() {
 
   const handleDelete = async () => {
     if (!entity) return;
-    await fetch(`/api/entities/${entity.id}`, { method: "DELETE" });
-    triggerRefresh();
-    router.push("/");
+    const deletedId = entity.id;
+    const deletedTitle = entity.title;
+    const res = await fetch(`/api/entities/${deletedId}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      triggerRefresh();
+      showUndoToast(`Moved "${deletedTitle}" to Trash`, async () => {
+        await fetch("/api/trash", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: deletedId, action: "restore" }),
+        });
+        triggerRefresh();
+        router.push(`/entity/${deletedId}`);
+      });
+      router.push("/");
+    }
   };
 
   const handleToggleCheckbox = async (lineIdx: number, nextDone: boolean) => {
@@ -291,6 +362,16 @@ export default function EntityDetailPage() {
             >
               <ClipboardPaste className="w-3.5 h-3.5 text-[var(--status-success)]" />
               Import Report
+            </button>
+          )}
+          {entity.type === "stakeholder" && (
+            <button
+              type="button"
+              onClick={() => openStakeholderPrep(entity.id)}
+              className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-colors"
+            >
+              <ClipboardList className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+              1:1 Prep
             </button>
           )}
           {(entity.type === "meeting" || entity.type === "stakeholder") && (
@@ -446,6 +527,41 @@ export default function EntityDetailPage() {
                 </p>
               )}
             </div>
+            {(editing || parentProject) && (
+              <div className="sm:col-span-4 pt-2 border-t flex items-center gap-2 flex-wrap">
+                <span className="text-[10px] uppercase text-[var(--text-muted)]">
+                  Parent Project:
+                </span>
+                {editing ? (
+                  <select
+                    value={meta.parentProjectId || ""}
+                    onChange={(e) =>
+                      setMeta((m) => ({
+                        ...m,
+                        parentProjectId: e.target.value || undefined,
+                      }))
+                    }
+                    className="rounded-lg border bg-[var(--bg-app)] px-2.5 py-1 text-xs"
+                  >
+                    <option value="">None (top-level project)</option>
+                    {projects
+                      .filter((p) => p.id !== entity.id && !p.meta.parentProjectId)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title}
+                        </option>
+                      ))}
+                  </select>
+                ) : parentProject ? (
+                  <Link
+                    href={`/entity/${parentProject.id}`}
+                    className="inline-flex items-center gap-1 rounded bg-indigo-500/10 px-2 py-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    ↳ Slice of {parentProject.title}
+                  </Link>
+                ) : null}
+              </div>
+            )}
           </div>
         )}
 
@@ -640,7 +756,7 @@ export default function EntityDetailPage() {
         )}
 
         {entity.type === "stakeholder" && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t text-xs">
             <div>
               <span className="block text-[10px] uppercase text-[var(--text-muted)]">
                 Role
@@ -675,15 +791,110 @@ export default function EntityDetailPage() {
             </div>
             <div>
               <span className="block text-[10px] uppercase text-[var(--text-muted)]">
+                Email ID
+              </span>
+              {editing ? (
+                <input
+                  type="email"
+                  value={meta.email || ""}
+                  onChange={(e) =>
+                    setMeta((m) => ({ ...m, email: e.target.value }))
+                  }
+                  placeholder="name@company.com"
+                  className="mt-1 w-full rounded border bg-[var(--bg-app)] px-2 py-1"
+                />
+              ) : editingEmail ? (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const trimmedEmail = emailDraft.trim();
+                    const hadLegacyEmailInTeamsLink =
+                      Boolean(entity.meta.teamsLink) &&
+                      !/^https?:\/\//i.test(entity.meta.teamsLink || "");
+                    await handlePatchMeta({
+                      email: trimmedEmail || undefined,
+                      ...(hadLegacyEmailInTeamsLink
+                        ? { teamsLink: undefined }
+                        : {}),
+                    });
+                    setEditingEmail(false);
+                  }}
+                  className="mt-1 flex items-center gap-1"
+                >
+                  <input
+                    type="email"
+                    autoFocus
+                    value={emailDraft}
+                    onChange={(e) => setEmailDraft(e.target.value)}
+                    placeholder="name@company.com"
+                    className="min-w-0 flex-1 rounded border bg-[var(--bg-app)] px-2 py-1 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    title="Save email ID"
+                    className="rounded border bg-[var(--accent)] px-1.5 py-1 text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                  >
+                    <Check className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingEmail(false)}
+                    className="rounded border px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (() => {
+                const displayedEmail =
+                  entity.meta.email ||
+                  (entity.meta.teamsLink &&
+                  !/^https?:\/\//i.test(entity.meta.teamsLink)
+                    ? entity.meta.teamsLink
+                    : "");
+                return displayedEmail ? (
+                  <div className="mt-0.5 flex items-center gap-1.5">
+                    <span className="font-medium break-all">
+                      {displayedEmail}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmailDraft(displayedEmail);
+                        setEditingEmail(true);
+                      }}
+                      title="Edit email ID"
+                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmailDraft("");
+                      setEditingEmail(true);
+                    }}
+                    className="mt-0.5 inline-flex items-center gap-1 font-medium text-[var(--accent-text)] hover:underline"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Add email ID
+                  </button>
+                );
+              })()}
+            </div>
+            <div>
+              <span className="block text-[10px] uppercase text-[var(--text-muted)]">
                 Teams Link
               </span>
               {editing ? (
                 <input
-                  value={meta.teamsLink ?? meta.email ?? ""}
+                  value={meta.teamsLink || ""}
                   onChange={(e) =>
                     setMeta((m) => ({ ...m, teamsLink: e.target.value }))
                   }
-                  placeholder="Teams URL or email/UPN"
+                  placeholder="Auto-linked from email, or custom URL"
                   className="mt-1 w-full rounded border bg-[var(--bg-app)] px-2 py-1"
                 />
               ) : (() => {
@@ -701,7 +912,9 @@ export default function EntityDetailPage() {
                     Message on Teams
                   </a>
                 ) : (
-                  <span>—</span>
+                  <span className="text-[var(--text-muted)]">
+                    Add email ID to link
+                  </span>
                 );
               })()}
             </div>
@@ -739,6 +952,7 @@ export default function EntityDetailPage() {
               {(
                 [
                   ["overview", "Overview & Notes"],
+                  ["slices", `Slices (${projectSlices.length})`],
                   ["tasks", `Tasks (${tasks.length})`],
                   ["decisions", `Decisions (${linkedDecisions.length})`],
                   ["meetings", `Meetings (${linkedMeetings.length})`],
@@ -779,6 +993,134 @@ export default function EntityDetailPage() {
                   entitiesByTitle={entitiesByTitle}
                   onToggleCheckbox={handleToggleCheckbox}
                 />
+              )}
+            </div>
+          </section>
+
+          {/* 1b. Thin Slices */}
+          <section
+            id="project-section-slices"
+            data-section="slices"
+            className="scroll-mt-14 space-y-2"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                Slices ({projectSlices.length})
+                {projectSlices.length > 0 &&
+                  ` · ${projectSlices.filter((s) => s.status === "shipped").length} shipped`}
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setSliceHorizon((horizon || "now") as ProjectHorizon);
+                  setSliceQuarter(quarter || "Q1 2027");
+                  setAddingSlice((v) => !v);
+                }}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              >
+                <Plus className="w-3 h-3" />
+                Add Slice
+              </button>
+            </div>
+
+            {addingSlice && (
+              <form
+                onSubmit={handleCreateSlice}
+                className="rounded-lg border bg-[var(--bg-card)] p-3 space-y-2 shadow-[var(--shadow-sm)]"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                  <input
+                    autoFocus
+                    required
+                    value={sliceTitle}
+                    onChange={(e) => setSliceTitle(e.target.value)}
+                    placeholder="Slice name (e.g. Phase 1: MVP checklist)..."
+                    className="sm:col-span-2 rounded-md border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
+                  />
+                  <select
+                    value={sliceHorizon}
+                    onChange={(e) =>
+                      setSliceHorizon(e.target.value as ProjectHorizon)
+                    }
+                    className="rounded-md border bg-[var(--bg-app)] px-2 py-1.5 text-xs"
+                  >
+                    <option value="now">Now</option>
+                    <option value="next">Next</option>
+                    <option value="later">Later</option>
+                  </select>
+                  <select
+                    value={sliceQuarter}
+                    onChange={(e) => setSliceQuarter(e.target.value)}
+                    className="rounded-md border bg-[var(--bg-app)] px-2 py-1.5 text-xs"
+                  >
+                    <option value="Q1 2027">Q1 2027</option>
+                    <option value="Q2 2027">Q2 2027</option>
+                    <option value="Q3 2027">Q3 2027</option>
+                    <option value="Q4 2027">Q4 2027</option>
+                    <option value="unscheduled">Unscheduled</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    value={sliceSummary}
+                    onChange={(e) => setSliceSummary(e.target.value)}
+                    placeholder="Thin slice scope / deliverable (optional)..."
+                    className="flex-1 rounded-md border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setAddingSlice(false)}
+                    className="px-2.5 py-1.5 text-xs rounded-md hover:bg-[var(--bg-hover)]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)]"
+                  >
+                    Save Slice
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="rounded-lg border bg-[var(--bg-card)] shadow-[var(--shadow-sm)] divide-y">
+              {projectSlices.length === 0 ? (
+                <p className="p-4 text-xs text-[var(--text-muted)]">
+                  No slices yet. Break this project into thinner, shippable slices.
+                </p>
+              ) : (
+                projectSlices.map((sl) => (
+                  <Link
+                    key={sl.id}
+                    href={`/entity/${sl.id}`}
+                    className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--bg-hover)]/40 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                        ↳ {sl.title}
+                      </div>
+                      {sl.meta.summary && (
+                        <p className="text-[11px] text-[var(--text-muted)] line-clamp-1 mt-0.5">
+                          {sl.meta.summary}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {sl.horizon && (
+                        <span className="rounded border px-1.5 py-0.5 text-[10px] font-mono uppercase text-[var(--text-muted)]">
+                          {sl.horizon}
+                        </span>
+                      )}
+                      {sl.quarter && (
+                        <span className="rounded bg-[var(--bg-inset)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--text-muted)]">
+                          {sl.quarter}
+                        </span>
+                      )}
+                      <StatusBadge status={sl.status} />
+                    </div>
+                  </Link>
+                ))
               )}
             </div>
           </section>
@@ -876,6 +1218,7 @@ export default function EntityDetailPage() {
           backlinks={backlinks}
           decisions={meetingDecisions}
           projects={projects}
+          stakeholders={allEntities.filter((e) => e.type === "stakeholder")}
           entitiesByTitle={entitiesByTitle}
           globalEditing={editing}
           onPatchMeta={handlePatchMeta}

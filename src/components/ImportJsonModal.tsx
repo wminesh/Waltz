@@ -1,8 +1,12 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useApp } from "./ThemeProvider";
 import type { JsonImportPayload } from "@/lib/db";
+import type {
+  ImportEntityResolution,
+  ImportPreviewResult,
+} from "@/lib/types";
 import {
   getBrowserAutosaveMeta,
   loadBrowserSnapshot,
@@ -29,14 +33,50 @@ export function ImportJsonModal() {
   const [fileName, setFileName] = useState("");
   const [payload, setPayload] = useState<JsonImportPayload | null>(null);
   const [mode, setMode] = useState<"merge" | "replace">("merge");
+  const [preview, setPreview] = useState<ImportPreviewResult | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [resolutions, setResolutions] = useState<
+    Record<string, ImportEntityResolution>
+  >({});
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState("");
   const [doneMsg, setDoneMsg] = useState("");
 
+  const activePayload = payload ?? importJsonInitialPayload;
+
+  useEffect(() => {
+    if (!importJsonOpen || !activePayload) {
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/import/json/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: activePayload }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d?.preview) return;
+        const p = d.preview as ImportPreviewResult;
+        setPreview(p);
+        const defaults: Record<string, ImportEntityResolution> = {};
+        for (const e of p.entities) {
+          defaults[e.incomingId] = e.defaultResolution;
+        }
+        setResolutions(defaults);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [importJsonOpen, activePayload]);
+
   if (!importJsonOpen) return null;
 
   const autosaveMeta = getBrowserAutosaveMeta();
-  const activePayload = payload ?? importJsonInitialPayload;
   const activeFileName =
     fileName || (importJsonInitialPayload ? "Local Auto-Save Snapshot" : "");
 
@@ -44,6 +84,8 @@ export function ImportJsonModal() {
     setFileName("");
     setPayload(null);
     setMode("merge");
+    setPreview(null);
+    setResolutions({});
     setError("");
     setDoneMsg("");
     setImporting(false);
@@ -103,7 +145,11 @@ export function ImportJsonModal() {
       const res = await fetch("/api/import/json", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data: activePayload, mode }),
+        body: JSON.stringify({
+          data: activePayload,
+          mode,
+          resolutions: mode === "merge" ? resolutions : undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -124,13 +170,16 @@ export function ImportJsonModal() {
     }
   };
 
+  const matchedItems =
+    preview?.entities.filter((e) => e.matchStatus !== "new") || [];
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 backdrop-blur-xs pt-[12vh] px-4"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 backdrop-blur-xs pt-[10vh] px-4"
       onClick={resetAndClose}
     >
       <div
-        className="w-full max-w-lg rounded-xl border bg-[var(--bg-elevated)] shadow-2xl overflow-hidden"
+        className="w-full max-w-xl rounded-xl border bg-[var(--bg-elevated)] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b px-4 py-3">
@@ -147,7 +196,7 @@ export function ImportJsonModal() {
           </button>
         </div>
 
-        <div className="p-4 space-y-4">
+        <div className="p-4 space-y-4 max-h-[75vh] overflow-y-auto">
           {autosaveMeta && !activePayload && (
             <button
               type="button"
@@ -183,14 +232,14 @@ export function ImportJsonModal() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="w-full flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-[var(--bg-card)] px-4 py-6 text-center hover:border-violet-500/50 hover:bg-[var(--bg-hover)]/40 transition-colors"
+            className="w-full flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-[var(--bg-card)] px-4 py-5 text-center hover:border-violet-500/50 hover:bg-[var(--bg-hover)]/40 transition-colors"
           >
             <Upload className="w-5 h-5 text-violet-600 dark:text-violet-400" />
             <span className="text-xs font-medium text-[var(--text-primary)]">
               {activeFileName ? activeFileName : "Choose exported Waltz .json file"}
             </span>
             <span className="text-[11px] text-[var(--text-muted)]">
-              Supports files created by Export JSON
+              Supports files created by Export JSON or ChatGPT export prompt
             </span>
           </button>
 
@@ -224,9 +273,9 @@ export function ImportJsonModal() {
                       : "bg-[var(--bg-app)] text-[var(--text-secondary)]"
                   }`}
                 >
-                  <div className="font-medium">Merge (Upsert)</div>
+                  <div className="font-medium">Merge &amp; Deduplicate</div>
                   <div className="text-[10px] text-[var(--text-muted)] mt-0.5">
-                    Keep existing data and add/update items from JSON
+                    Match by ID or Type + Title with per-item controls
                   </div>
                 </button>
                 <button
@@ -244,6 +293,75 @@ export function ImportJsonModal() {
                   </div>
                 </button>
               </div>
+
+              {/* Diff Preview */}
+              {mode === "merge" && (
+                <div className="border-t pt-3 space-y-2">
+                  <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    Import Diff Preview
+                  </div>
+                  {previewLoading ? (
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Analyzing entities for duplicates...
+                    </div>
+                  ) : preview ? (
+                    <>
+                      <div className="flex flex-wrap gap-2 text-[11px]">
+                        <span className="rounded bg-emerald-500/10 px-2 py-0.5 text-emerald-600 dark:text-emerald-400 font-medium">
+                          {preview.counts.newEntities} new
+                        </span>
+                        <span className="rounded bg-indigo-500/10 px-2 py-0.5 text-indigo-600 dark:text-indigo-400 font-medium">
+                          {preview.counts.updateIdEntities} ID match
+                        </span>
+                        <span className="rounded bg-amber-500/10 px-2 py-0.5 text-amber-600 dark:text-amber-400 font-medium">
+                          {preview.counts.duplicateTitleEntities} title duplicate
+                        </span>
+                        <span className="rounded bg-[var(--bg-inset)] px-2 py-0.5 text-[var(--text-secondary)]">
+                          {preview.counts.newTasks} new / {preview.counts.updateTasks} update tasks
+                        </span>
+                      </div>
+
+                      {matchedItems.length > 0 && (
+                        <div className="max-h-44 overflow-y-auto divide-y rounded-md border bg-[var(--bg-app)]">
+                          {matchedItems.map((item) => (
+                            <div
+                              key={item.incomingId}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                  {item.title}
+                                </div>
+                                <div className="text-[10px] text-[var(--text-muted)]">
+                                  {item.type} ·{" "}
+                                  {item.matchStatus === "update_id"
+                                    ? "Matches existing ID"
+                                    : `Matches existing "${item.matchedEntityTitle}"`}
+                                </div>
+                              </div>
+                              <select
+                                value={resolutions[item.incomingId] || "merge"}
+                                onChange={(e) =>
+                                  setResolutions((prev) => ({
+                                    ...prev,
+                                    [item.incomingId]: e.target
+                                      .value as ImportEntityResolution,
+                                  }))
+                                }
+                                className="rounded border bg-[var(--bg-card)] px-2 py-1 text-[11px] shrink-0"
+                              >
+                                <option value="merge">Update existing</option>
+                                <option value="skip">Skip</option>
+                                <option value="copy">Create copy</option>
+                              </select>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : null}
+                </div>
+              )}
             </div>
           )}
 

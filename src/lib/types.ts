@@ -27,6 +27,7 @@ export interface EntityMeta {
   // Project
   owner?: string;
   summary?: string;
+  parentProjectId?: string;
   // Meeting
   subtitle?: string;
   date?: string;
@@ -57,7 +58,7 @@ export interface EntityMeta {
   role?: string;
   team?: string;
   teamsLink?: string;
-  /** @deprecated Kept for legacy fallback; prefer teamsLink */
+  /** Stakeholder email ID / UPN (used as fallback for Teams chat link) */
   email?: string;
   // Capture / Note
   source?: string;
@@ -73,6 +74,7 @@ export interface Entity {
   quarter: string;
   meta: EntityMeta;
   is_sample: number;
+  deleted_at?: string | null;
   created_at: string;
   updated_at: string;
   tags?: string[];
@@ -195,4 +197,47 @@ export interface EntityBriefing {
     project_title: string | null;
   }>;
   markdown: string;
+}
+
+export interface StakeholderPrepBrief {
+  stakeholder: Entity;
+  assignedTasks: TaskItem[];
+  pendingDecisions: Entity[];
+  recentMeetings: Array<{
+    meeting: Entity;
+    blockers: string[];
+    risks: Array<{ risk: string; impact: string }>;
+  }>;
+  recentMentions: EntityLink[];
+}
+
+export type ImportEntityStatus = "new" | "update_id" | "duplicate_title";
+export type ImportEntityResolution = "merge" | "skip" | "copy";
+
+export interface ImportPreviewEntity {
+  incomingId: string;
+  type: EntityType;
+  title: string;
+  matchStatus: ImportEntityStatus;
+  matchedEntityId?: string;
+  matchedEntityTitle?: string;
+  defaultResolution: ImportEntityResolution;
+}
+
+export interface ImportPreviewTask {
+  incomingId: string;
+  title: string;
+  matchStatus: "new" | "update_id";
+}
+
+export interface ImportPreviewResult {
+  entities: ImportPreviewEntity[];
+  tasks: ImportPreviewTask[];
+  counts: {
+    newEntities: number;
+    updateIdEntities: number;
+    duplicateTitleEntities: number;
+    newTasks: number;
+    updateTasks: number;
+  };
 }

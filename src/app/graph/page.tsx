@@ -124,6 +124,7 @@ export default function GraphPage() {
   const [colorBy, setColorBy] = useState<ColorByMode>("type");
   const [sizeBy, setSizeBy] = useState<SizeByMode>("degree");
   const [orphansOnly, setOrphansOnly] = useState(false);
+  const [focusMode, setFocusMode] = useState<"off" | "1hop" | "2hop">("off");
   const [allProjects, setAllProjects] = useState<Array<{ id: string; title: string }>>([]);
   const [triageBusy, setTriageBusy] = useState(false);
   const [selectedNode, setSelectedNode] = useState<SimNode | null>(null);
@@ -195,24 +196,46 @@ export default function GraphPage() {
   }, [activeTypes, tagFilter]);
 
   const orphanCount = useMemo(
-    () =>
-      graph.nodes.filter(
-        (n) => n.degree <= 1 || (n.type === "capture" && n.status === "unprocessed")
-      ).length,
+    () => graph.nodes.filter((n) => n.degree === 0).length,
     [graph.nodes]
   );
 
   const displayGraph = useMemo<GraphData>(() => {
-    if (!orphansOnly) return graph;
-    const filteredNodes = graph.nodes.filter(
-      (n) => n.degree <= 1 || (n.type === "capture" && n.status === "unprocessed")
-    );
-    const ids = new Set(filteredNodes.map((n) => n.id));
-    const filteredEdges = graph.edges.filter(
-      (e) => ids.has(e.source) && ids.has(e.target)
-    );
-    return { nodes: filteredNodes, edges: filteredEdges };
-  }, [graph, orphansOnly]);
+    let nodes = graph.nodes;
+    let edges = graph.edges;
+
+    if (orphansOnly) {
+      nodes = nodes.filter((n) => n.degree === 0);
+      const ids = new Set(nodes.map((n) => n.id));
+      edges = edges.filter((e) => ids.has(e.source) && ids.has(e.target));
+    }
+
+    if (focusMode !== "off" && selectedNode) {
+      const adj = new Map<string, Set<string>>();
+      for (const e of edges) {
+        if (!adj.has(e.source)) adj.set(e.source, new Set());
+        if (!adj.has(e.target)) adj.set(e.target, new Set());
+        adj.get(e.source)!.add(e.target);
+        adj.get(e.target)!.add(e.source);
+      }
+
+      const keep = new Set<string>([selectedNode.id]);
+      const hop1 = adj.get(selectedNode.id) || new Set<string>();
+      for (const n1 of hop1) keep.add(n1);
+
+      if (focusMode === "2hop") {
+        for (const n1 of hop1) {
+          const hop2 = adj.get(n1) || new Set<string>();
+          for (const n2 of hop2) keep.add(n2);
+        }
+      }
+
+      nodes = nodes.filter((n) => keep.has(n.id));
+      edges = edges.filter((e) => keep.has(e.source) && keep.has(e.target));
+    }
+
+    return { nodes, edges };
+  }, [graph, orphansOnly, focusMode, selectedNode]);
 
   const visibleNodeIds = useMemo(
     () => new Set(displayGraph.nodes.map((n) => n.id)),
@@ -636,12 +659,14 @@ export default function GraphPage() {
     activeTypes.length < ALL_TYPES.length ||
     tagFilter !== "" ||
     orphansOnly ||
+    focusMode !== "off" ||
     searchQuery.trim() !== "";
 
   const resetFilters = () => {
     setActiveTypes(ALL_TYPES);
     setTagFilter("");
     setOrphansOnly(false);
+    setFocusMode("off");
     setSearchQuery("");
   };
 
@@ -850,11 +875,30 @@ export default function GraphPage() {
             }`}
           >
             <Inbox className="w-3.5 h-3.5" />
-            Orphans & Inbox
+            Orphans only
             <span className="rounded-full bg-black/10 dark:bg-white/10 px-1.5 py-0.2 text-[10px]">
               {orphanCount}
             </span>
           </button>
+
+          {selectedNode && (
+            <div className="inline-flex items-center rounded-lg border bg-[var(--bg-card)] p-0.5 text-[11px]">
+              {(["off", "1hop", "2hop"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setFocusMode(m)}
+                  className={`px-2 py-0.5 rounded font-medium transition-colors ${
+                    focusMode === m
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {m === "off" ? "All" : m === "1hop" ? "1-hop" : "2-hop"}
+                </button>
+              ))}
+            </div>
+          )}
 
           <select
             value={colorBy}
@@ -902,6 +946,8 @@ export default function GraphPage() {
             visibleNodeIds={visibleNodeIds}
             allProjects={allProjects}
             triageBusy={triageBusy}
+            focusMode={focusMode}
+            onChangeFocusMode={setFocusMode}
             activeTag={tagFilter}
             onSelectTag={(tag) =>
               setTagFilter((prev) => (prev === tag ? "" : tag))

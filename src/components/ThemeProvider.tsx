@@ -22,6 +22,12 @@ const AUTOSAVE_DEBOUNCE_MS = 2_000;
 
 export type ThemePreference = "system" | "light" | "dark";
 
+export interface UndoToastState {
+  id: string;
+  label: string;
+  onUndo: () => Promise<void> | void;
+}
+
 interface AppContextValue {
   theme: "dark" | "light";
   themePreference: ThemePreference;
@@ -55,6 +61,14 @@ interface AppContextValue {
   autosaveFilePath: string | null;
   autosaveError: string | null;
   runAutosaveNow: () => Promise<void>;
+  trashOpen: boolean;
+  setTrashOpen: (open: boolean) => void;
+  undoToast: UndoToastState | null;
+  showUndoToast: (label: string, onUndo: () => Promise<void> | void) => void;
+  dismissUndoToast: () => void;
+  prepStakeholderId: string | null;
+  openStakeholderPrep: (id: string) => void;
+  closeStakeholderPrep: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -76,6 +90,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     string | null
   >(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
+  const [prepStakeholderId, setPrepStakeholderId] = useState<string | null>(
+    null
+  );
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [autosaveEnabled, setAutosaveEnabledState] = useState(true);
   const [autosaveState, setAutosaveState] = useState<
@@ -265,6 +285,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setRefreshTick((n) => n + 1);
   }, []);
 
+  const dismissUndoToast = useCallback(() => {
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoToast(null);
+  }, []);
+
+  const showUndoToast = useCallback(
+    (label: string, onUndo: () => Promise<void> | void) => {
+      if (undoTimerRef.current) {
+        clearTimeout(undoTimerRef.current);
+      }
+      setUndoToast({
+        id: String(Date.now()),
+        label,
+        onUndo,
+      });
+      undoTimerRef.current = setTimeout(() => {
+        setUndoToast(null);
+        undoTimerRef.current = null;
+      }, 6500);
+    },
+    []
+  );
+
+  const openStakeholderPrep = useCallback((id: string) => {
+    setPrepStakeholderId(id);
+  }, []);
+
+  const closeStakeholderPrep = useCallback(() => {
+    setPrepStakeholderId(null);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -312,6 +366,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         autosaveFilePath,
         autosaveError,
         runAutosaveNow,
+        trashOpen,
+        setTrashOpen,
+        undoToast,
+        showUndoToast,
+        dismissUndoToast,
+        prepStakeholderId,
+        openStakeholderPrep,
+        closeStakeholderPrep,
       }}
     >
       {children}

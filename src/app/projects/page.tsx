@@ -27,6 +27,7 @@ export default function ProjectsPage() {
   const [newHorizon, setNewHorizon] = useState<ProjectHorizon>("now");
   const [newQuarter, setNewQuarter] = useState("Q1 2027");
   const [newSummary, setNewSummary] = useState("");
+  const [newParentId, setNewParentId] = useState("");
 
   const load = useCallback(async () => {
     const res = await fetch("/api/entities?type=project");
@@ -52,7 +53,10 @@ export default function ProjectsPage() {
         status: "planned",
         horizon: newHorizon,
         quarter: newQuarter,
-        meta: { summary: newSummary.trim() },
+        meta: {
+          summary: newSummary.trim(),
+          parentProjectId: newParentId || undefined,
+        },
         body: newSummary.trim() ? `## Summary\n${newSummary.trim()}\n` : "",
       }),
     });
@@ -60,6 +64,7 @@ export default function ProjectsPage() {
       const { entity } = await res.json();
       setNewTitle("");
       setNewSummary("");
+      setNewParentId("");
       setCreating(false);
       triggerRefresh();
       router.push(`/entity/${entity.id}`);
@@ -136,12 +141,28 @@ export default function ProjectsPage() {
                 <option value="unscheduled">Unscheduled</option>
               </select>
             </div>
-            <input
-              value={newSummary}
-              onChange={(e) => setNewSummary(e.target.value)}
-              placeholder="One-line goal or summary..."
-              className="w-full rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                value={newSummary}
+                onChange={(e) => setNewSummary(e.target.value)}
+                placeholder="One-line goal or summary..."
+                className="w-full rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
+              />
+              <select
+                value={newParentId}
+                onChange={(e) => setNewParentId(e.target.value)}
+                className="w-full rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
+              >
+                <option value="">Top-level Project (or pick Parent to make a Slice)</option>
+                {projects
+                  .filter((p) => !p.meta.parentProjectId)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      Slice of: {p.title}
+                    </option>
+                  ))}
+              </select>
+            </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -180,53 +201,120 @@ export default function ProjectsPage() {
       </div>
 
       {/* Project Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        {filtered.map((p) => (
-          <Link
-            key={p.id}
-            href={`/entity/${p.id}`}
-            className="group rounded-lg border bg-[var(--bg-card)] p-4 shadow-[var(--shadow-sm)] hover:border-[var(--border-strong)] transition-colors flex flex-col justify-between gap-3"
-          >
-            <div className="space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] group-hover:text-[var(--accent-text)] transition-colors">
-                  {p.title}
-                </h2>
-                <StatusBadge status={p.status} />
-              </div>
-              {p.meta.summary && (
-                <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
-                  {p.meta.summary}
-                </p>
-              )}
-            </div>
+      {(() => {
+        const projectMap = new Map(projects.map((p) => [p.id, p]));
+        const slicesByParent = new Map<string, Entity[]>();
+        for (const p of projects) {
+          if (p.meta.parentProjectId) {
+            const arr = slicesByParent.get(p.meta.parentProjectId) || [];
+            arr.push(p);
+            slicesByParent.set(p.meta.parentProjectId, arr);
+          }
+        }
 
-            <div className="flex items-center justify-between pt-2.5 border-t text-[11px] text-[var(--text-muted)]">
-              <div className="flex items-center gap-1.5 font-mono">
-                {p.horizon && (
-                  <span className="uppercase text-[10px] font-medium px-1.5 py-0.5 rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)]">
-                    {p.horizon}
-                  </span>
-                )}
-                {p.quarter && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-inset)] tabular-nums">
-                    {p.quarter}
-                  </span>
-                )}
-              </div>
-              {p.tags && p.tags.length > 0 && (
-                <div className="flex items-center gap-1.5 font-mono text-[10px]">
-                  {p.tags.slice(0, 3).map((t) => (
-                    <span key={t} className="text-[var(--status-info)]">
-                      #{t}
-                    </span>
-                  ))}
+        const displayList = statusFilter
+          ? filtered
+          : filtered.filter(
+              (p) =>
+                !p.meta.parentProjectId ||
+                !projectMap.has(p.meta.parentProjectId)
+            );
+
+        return (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {displayList.map((p) => {
+              const slices = slicesByParent.get(p.id) || [];
+              const shippedCount = slices.filter(
+                (s) => s.status === "shipped"
+              ).length;
+              const parent = p.meta.parentProjectId
+                ? projectMap.get(p.meta.parentProjectId)
+                : undefined;
+
+              return (
+                <div
+                  key={p.id}
+                  className="rounded-lg border bg-[var(--bg-card)] p-4 shadow-[var(--shadow-sm)] hover:border-[var(--border-strong)] transition-colors flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-2">
+                    {parent && (
+                      <Link
+                        href={`/entity/${parent.id}`}
+                        className="inline-block font-mono text-[10px] text-[var(--text-muted)] hover:text-[var(--accent-text)]"
+                      >
+                        ↳ Slice of {parent.title}
+                      </Link>
+                    )}
+                    <div className="flex items-start justify-between gap-2">
+                      <Link
+                        href={`/entity/${p.id}`}
+                        className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] hover:text-[var(--accent-text)] transition-colors"
+                      >
+                        {p.title}
+                      </Link>
+                      <StatusBadge status={p.status} />
+                    </div>
+                    {p.meta.summary && (
+                      <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                        {p.meta.summary}
+                      </p>
+                    )}
+
+                    {!statusFilter && slices.length > 0 && (
+                      <div className="pt-2 space-y-1.5">
+                        <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                          <span>Slices ({slices.length})</span>
+                          <span>
+                            {shippedCount}/{slices.length} shipped
+                          </span>
+                        </div>
+                        <div className="space-y-1 border-l-2 border-[var(--border-subtle)] pl-2.5">
+                          {slices.map((sl) => (
+                            <Link
+                              key={sl.id}
+                              href={`/entity/${sl.id}`}
+                              className="flex items-center justify-between gap-2 rounded px-1.5 py-1 text-xs hover:bg-[var(--bg-hover)] transition-colors"
+                            >
+                              <span className="truncate text-[var(--text-primary)]">
+                                ↳ {sl.title}
+                              </span>
+                              <StatusBadge status={sl.status} />
+                            </Link>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2.5 border-t text-[11px] text-[var(--text-muted)]">
+                    <div className="flex items-center gap-1.5 font-mono">
+                      {p.horizon && (
+                        <span className="uppercase text-[10px] font-medium px-1.5 py-0.5 rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)]">
+                          {p.horizon}
+                        </span>
+                      )}
+                      {p.quarter && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-inset)] tabular-nums">
+                          {p.quarter}
+                        </span>
+                      )}
+                    </div>
+                    {p.tags && p.tags.length > 0 && (
+                      <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                        {p.tags.slice(0, 3).map((t) => (
+                          <span key={t} className="text-[var(--status-info)]">
+                            #{t}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              )}
-            </div>
-          </Link>
-        ))}
-      </div>
+              );
+            })}
+          </div>
+        );
+      })()}
     </div>
   );
 }
