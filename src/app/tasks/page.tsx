@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useApp } from "@/components/ThemeProvider";
+import { EditTaskModal } from "@/components/EditTaskModal";
 import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
 import { cleanTaskTitle } from "@/lib/parser";
 import { matchesProjectFilter } from "@/lib/project-filter";
@@ -85,13 +86,6 @@ export default function TasksPage() {
 
   // Task detail / edit modal
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
-  const [editTitle, setEditTitle] = useState("");
-  const [editProjectId, setEditProjectId] = useState("");
-  const [editAssignee, setEditAssignee] = useState("");
-  const [editDueDate, setEditDueDate] = useState("");
-  const [editPriority, setEditPriority] = useState<TaskPriority>("medium");
-  const [editDone, setEditDone] = useState(false);
-  const [editSaving, setEditSaving] = useState(false);
 
   const load = useCallback(async () => {
     const [tRes, pRes, sRes] = await Promise.all([
@@ -178,31 +172,6 @@ export default function TasksPage() {
 
   const openEditTask = (t: TaskItem) => {
     setEditingTask(t);
-    setEditTitle(cleanTaskTitle(t.title));
-    setEditProjectId(t.project_id || "");
-    setEditAssignee(t.assignee || "");
-    setEditDueDate(t.due_date || "");
-    setEditPriority((t.priority as TaskPriority) || "medium");
-    setEditDone(t.done);
-  };
-
-  const handleSaveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingTask || !editTitle.trim()) return;
-    setEditSaving(true);
-    try {
-      await handleUpdateField(editingTask.id, {
-        title: editTitle.trim(),
-        project_id: editProjectId || null,
-        assignee: editAssignee.trim(),
-        due_date: editDueDate,
-        priority: editPriority,
-        done: editDone,
-      });
-      setEditingTask(null);
-    } finally {
-      setEditSaving(false);
-    }
   };
 
   const handleDropToColumn = async (taskId: string, col: KanbanColumnKey) => {
@@ -817,167 +786,13 @@ export default function TasksPage() {
       )}
 
       {editingTask && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 backdrop-blur-xs pt-[10vh] px-4"
-          onClick={() => setEditingTask(null)}
-        >
-          <form
-            onSubmit={handleSaveEdit}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-xl border bg-[var(--bg-elevated)] shadow-2xl overflow-hidden"
-          >
-            <div className="flex items-center justify-between border-b px-4 py-3">
-              <div className="text-sm font-semibold">Edit Action Item</div>
-              <button
-                type="button"
-                onClick={() => setEditingTask(null)}
-                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-3">
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--text-muted)]">
-                  Task Title
-                </label>
-                <input
-                  required
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  className="w-full rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-sm"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-[var(--text-muted)]">
-                    Project
-                  </label>
-                  <select
-                    value={editProjectId}
-                    onChange={(e) => setEditProjectId(e.target.value)}
-                    className="w-full rounded-md border bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="">No project</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-[var(--text-muted)]">
-                    Owner / Assignee
-                  </label>
-                  <select
-                    value={editAssignee}
-                    onChange={(e) => setEditAssignee(e.target.value)}
-                    className="w-full rounded-md border bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="">Unassigned</option>
-                    {stakeholders.map((s) => (
-                      <option key={s.id} value={s.title}>
-                        {s.title}
-                      </option>
-                    ))}
-                    {editAssignee &&
-                      !stakeholders.some(
-                        (s) =>
-                          s.title.toLowerCase() === editAssignee.toLowerCase()
-                      ) && (
-                        <option value={editAssignee}>{editAssignee}</option>
-                      )}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-[var(--text-muted)]">
-                    Due Date
-                  </label>
-                  <input
-                    type="date"
-                    value={editDueDate}
-                    onChange={(e) => setEditDueDate(e.target.value)}
-                    className="w-full rounded-md border bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-[var(--text-muted)]">
-                    Priority
-                  </label>
-                  <select
-                    value={editPriority}
-                    onChange={(e) =>
-                      setEditPriority(e.target.value as TaskPriority)
-                    }
-                    className="w-full rounded-md border bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="high">High</option>
-                    <option value="medium">Medium</option>
-                    <option value="low">Low</option>
-                  </select>
-                </div>
-              </div>
-
-              <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] pt-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editDone}
-                  onChange={(e) => setEditDone(e.target.checked)}
-                  className="h-4 w-4 rounded accent-[var(--accent)]"
-                />
-                Mark as completed
-              </label>
-
-              {editingTask.source_entity_id && editingTask.source_entity_title && (
-                <div className="text-xs text-[var(--text-muted)] pt-1">
-                  Source:{" "}
-                  <Link
-                    href={`/entity/${editingTask.source_entity_id}`}
-                    className="text-[var(--accent-text)] hover:underline inline-flex items-center gap-0.5"
-                  >
-                    {editingTask.source_entity_title}
-                    <ArrowUpRight className="w-3 h-3" />
-                  </Link>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between pt-2 border-t">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const id = editingTask.id;
-                    setEditingTask(null);
-                    await handleDelete(id);
-                  }}
-                  className="px-2.5 py-1.5 rounded-md text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
-                >
-                  Delete Task
-                </button>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingTask(null)}
-                    className="px-3 py-1.5 rounded-md text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={editSaving || !editTitle.trim()}
-                    className="px-3.5 py-1.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-fg)] text-xs font-medium"
-                  >
-                    {editSaving ? "Saving..." : "Save Changes"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </form>
-        </div>
+        <EditTaskModal
+          task={editingTask}
+          projects={projects}
+          stakeholders={stakeholders}
+          onClose={() => setEditingTask(null)}
+          onSaved={triggerRefresh}
+        />
       )}
     </div>
   );

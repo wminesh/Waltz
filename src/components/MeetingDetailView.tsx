@@ -6,6 +6,7 @@ import { MarkdownView } from "./MarkdownView";
 import { WikiEditor } from "./WikiEditor";
 import { BacklinksPanel } from "./BacklinksPanel";
 import { StatusBadge } from "./EntityBadge";
+import { EditTaskModal } from "./EditTaskModal";
 import { MeetingEmailModal } from "./MeetingEmailModal";
 import type { Entity, EntityLink, EntityMeta, TaskItem } from "@/lib/types";
 import {
@@ -68,6 +69,7 @@ export function MeetingDetailView({
 }: MeetingDetailViewProps) {
   const [activeSection, setActiveSection] = useState<MeetingSection>("summary");
   const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
 
   // Summary inline edit
   const [editingSummary, setEditingSummary] = useState(false);
@@ -741,10 +743,28 @@ export function MeetingDetailView({
                     {t.due_date}
                   </span>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setEditingTask(t)}
+                  title="Edit action item (date, owner, priority)"
+                  className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
               </div>
             ))
           )}
         </div>
+
+        {editingTask && (
+          <EditTaskModal
+            task={editingTask}
+            projects={projects}
+            stakeholders={stakeholders}
+            onClose={() => setEditingTask(null)}
+            onSaved={onRefresh}
+          />
+        )}
       </section>
 
       {/* 5. Decisions */}

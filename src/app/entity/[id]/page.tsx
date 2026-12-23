@@ -10,6 +10,7 @@ import { MarkdownView } from "@/components/MarkdownView";
 import { BacklinksPanel } from "@/components/BacklinksPanel";
 import { RelatedContextPanel } from "@/components/RelatedContextPanel";
 import { BriefingDrawer } from "@/components/BriefingDrawer";
+import { EditTaskModal } from "@/components/EditTaskModal";
 import { MeetingDetailView } from "@/components/MeetingDetailView";
 import { StakeholderEmailModal } from "@/components/StakeholderEmailModal";
 import type {
@@ -91,6 +92,7 @@ export default function EntityDetailPage() {
   const [activeSection, setActiveSection] = useState<ProjectSection>("overview");
   const [briefingOpen, setBriefingOpen] = useState(false);
   const [stakeholderEmailOpen, setStakeholderEmailOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [addingSlice, setAddingSlice] = useState(false);
   const [sliceTitle, setSliceTitle] = useState("");
   const [sliceSummary, setSliceSummary] = useState("");
@@ -1198,34 +1200,49 @@ export default function EntityDetailPage() {
                         </span>
                       )}
                     </div>
-                    <select
-                      value={t.assignee}
-                      onChange={async (e) => {
-                        await fetch(`/api/tasks/${t.id}`, {
-                          method: "PATCH",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ assignee: e.target.value }),
-                        });
-                        triggerRefresh();
-                      }}
-                      aria-label="Task owner"
-                      className="rounded border bg-[var(--bg-app)] px-2 py-0.5 text-xs text-rose-600 dark:text-rose-400 shrink-0"
-                    >
-                      <option value="">Unassigned</option>
-                      {allEntities
-                        .filter((e) => e.type === "stakeholder")
-                        .map((s) => (
-                          <option key={s.id} value={s.title}>
-                            {s.title}
-                          </option>
-                        ))}
-                      {t.assignee &&
-                        !allEntities.some(
-                          (e) =>
-                            e.type === "stakeholder" &&
-                            e.title.toLowerCase() === t.assignee.toLowerCase()
-                        ) && <option value={t.assignee}>{t.assignee}</option>}
-                    </select>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {t.due_date && (
+                        <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                          {t.due_date}
+                        </span>
+                      )}
+                      <select
+                        value={t.assignee}
+                        onChange={async (e) => {
+                          await fetch(`/api/tasks/${t.id}`, {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ assignee: e.target.value }),
+                          });
+                          triggerRefresh();
+                        }}
+                        aria-label="Task owner"
+                        className="rounded border bg-[var(--bg-app)] px-2 py-0.5 text-xs text-rose-600 dark:text-rose-400 shrink-0"
+                      >
+                        <option value="">Unassigned</option>
+                        {allEntities
+                          .filter((e) => e.type === "stakeholder")
+                          .map((s) => (
+                            <option key={s.id} value={s.title}>
+                              {s.title}
+                            </option>
+                          ))}
+                        {t.assignee &&
+                          !allEntities.some(
+                            (e) =>
+                              e.type === "stakeholder" &&
+                              e.title.toLowerCase() === t.assignee.toLowerCase()
+                          ) && <option value={t.assignee}>{t.assignee}</option>}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setEditingTask(t)}
+                        title="Edit task (date, owner, priority)"
+                        className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))
               )}
@@ -1372,6 +1389,14 @@ export default function EntityDetailPage() {
                         <span className="rounded bg-black/5 dark:bg-white/10 px-1.5 py-0.5 capitalize">
                           {t.priority}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingTask(t)}
+                          title="Edit task (date, owner, priority)"
+                          className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -1535,6 +1560,15 @@ export default function EntityDetailPage() {
           stakeholderId={entity.id}
           stakeholders={allEntities.filter((e) => e.type === "stakeholder")}
           onClose={() => setStakeholderEmailOpen(false)}
+        />
+      )}
+      {editingTask && (
+        <EditTaskModal
+          task={editingTask}
+          projects={projects}
+          stakeholders={allEntities.filter((e) => e.type === "stakeholder")}
+          onClose={() => setEditingTask(null)}
+          onSaved={triggerRefresh}
         />
       )}
     </div>
