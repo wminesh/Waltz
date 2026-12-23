@@ -13,6 +13,7 @@ import {
   createEntity,
   createTask,
   deleteEntity,
+  deleteTask,
   exportAllJson,
   getBacklinks,
   getDb,
@@ -476,5 +477,29 @@ describe("Waltz SQLite Data Layer", () => {
 
     const archivedTasks = listTasks({ archived: true });
     assert.equal(archivedTasks.some((t) => t.id === oldDone.id), true);
+  });
+
+  it("deletes meeting-synced tasks and removes their checkbox line from source markdown", () => {
+    const meeting = createEntity({
+      type: "meeting",
+      title: "Task Delete Sync Test",
+      body: "### Action Items\n- [ ] Keep this task\n- [ ] Delete this task\n",
+    });
+    const mtgTasks = listTasks().filter(
+      (t) => t.source_entity_id === meeting.id
+    );
+    assert.equal(mtgTasks.length, 2);
+    const toDelete = mtgTasks.find((t) => t.title.includes("Delete this task"))!;
+    assert.equal(deleteTask(toDelete.id), true);
+
+    const remaining = listTasks().filter(
+      (t) => t.source_entity_id === meeting.id
+    );
+    assert.equal(remaining.length, 1);
+    assert.ok(remaining[0].title.includes("Keep this task"));
+
+    const updatedMeeting = getEntity(meeting.id)!;
+    assert.equal(updatedMeeting.body.includes("Delete this task"), false);
+    assert.equal(updatedMeeting.body.includes("Keep this task"), true);
   });
 });

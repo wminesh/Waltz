@@ -6,6 +6,7 @@ import {
   extractCheckboxTasks,
   extractTags,
   extractWikiLinks,
+  removeCheckboxLine,
   toggleCheckboxLine,
 } from "./parser";
 import type {
@@ -979,8 +980,36 @@ export function updateTask(
 
 export function deleteTask(id: string): boolean {
   const db = getDb();
+  const existing = db
+    .prepare("SELECT * FROM tasks WHERE id = ?")
+    .get(id) as Record<string, unknown> | undefined;
+  if (!existing) return false;
+
   const res = db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
-  return res.changes > 0;
+  if (res.changes === 0) return false;
+
+  if (
+    existing.source_entity_id &&
+    existing.source_line_index !== null &&
+    existing.source_line_index !== undefined
+  ) {
+    const src = getEntity(existing.source_entity_id as string);
+    if (src) {
+      const updatedBody = removeCheckboxLine(
+        src.body,
+        Number(existing.source_line_index)
+      );
+      if (updatedBody !== src.body) {
+        const now = new Date().toISOString();
+        db.prepare(
+          "UPDATE entities SET body = ?, updated_at = ? WHERE id = ?"
+        ).run(updatedBody, now, src.id);
+        reindexEntity(db, src.id);
+      }
+    }
+  }
+
+  return true;
 }
 
 function inferEdgeKind(

@@ -150,7 +150,7 @@ export default function TasksPage() {
 
   const handleUpdateField = async (
     id: string,
-    patch: Partial<Pick<TaskItem, "priority" | "due_date" | "done">>
+    patch: Partial<Pick<TaskItem, "priority" | "due_date" | "done" | "assignee">>
   ) => {
     await fetch(`/api/tasks/${id}`, {
       method: "PATCH",
@@ -506,25 +506,35 @@ export default function TasksPage() {
                             onChange={() => handleToggle(t)}
                             className="mt-0.5 h-4 w-4 rounded accent-[var(--accent)] cursor-pointer shrink-0"
                           />
-                          <div
-                            className={`text-xs font-medium leading-snug flex-1 min-w-0 ${
+                          {(() => {
+                            const targetId = t.source_entity_id || t.project_id;
+                            const titleCls = `text-xs font-medium leading-snug flex-1 min-w-0 ${
                               t.done
                                 ? "line-through text-[var(--text-muted)]"
                                 : "text-[var(--text-primary)]"
-                            }`}
+                            }`;
+                            return targetId ? (
+                              <Link
+                                href={`/entity/${targetId}`}
+                                title="Open source page"
+                                className={`${titleCls} hover:text-[var(--accent-text)] hover:underline`}
+                              >
+                                {cleanTaskTitle(t.title)}
+                              </Link>
+                            ) : (
+                              <div className={titleCls}>
+                                {cleanTaskTitle(t.title)}
+                              </div>
+                            );
+                          })()}
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(t.id)}
+                            title="Delete task"
+                            className="p-0.5 rounded hover:bg-rose-500/15 text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 shrink-0"
                           >
-                            {cleanTaskTitle(t.title)}
-                          </div>
-                          {!t.source_entity_id && (
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(t.id)}
-                              title="Delete task"
-                              className="p-0.5 rounded hover:bg-rose-500/15 text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 shrink-0"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
 
                         {(t.project_title ||
@@ -539,11 +549,33 @@ export default function TasksPage() {
                                 {t.project_title}
                               </Link>
                             )}
-                            {t.assignee && (
-                              <span className="rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 px-1.5 py-0.5">
-                                {t.assignee}
-                              </span>
-                            )}
+                            <select
+                              value={t.assignee}
+                              onChange={(e) =>
+                                handleUpdateField(t.id, {
+                                  assignee: e.target.value,
+                                })
+                              }
+                              aria-label="Task owner"
+                              className="rounded border bg-[var(--bg-inset)] px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-400 max-w-[140px]"
+                            >
+                              <option value="">Unassigned</option>
+                              {stakeholders.map((s) => (
+                                <option key={s.id} value={s.title}>
+                                  {s.title}
+                                </option>
+                              ))}
+                              {t.assignee &&
+                                !stakeholders.some(
+                                  (s) =>
+                                    s.title.toLowerCase() ===
+                                    t.assignee.toLowerCase()
+                                ) && (
+                                  <option value={t.assignee}>
+                                    {t.assignee}
+                                  </option>
+                                )}
+                            </select>
                             {(() => {
                               const teamsUrl = getTaskTeamsUrl(t);
                               return teamsUrl ? (
@@ -627,15 +659,27 @@ export default function TasksPage() {
                     className="mt-0.5 h-4 w-4 rounded accent-[var(--accent)] cursor-pointer"
                   />
                   <div className="min-w-0">
-                    <div
-                      className={`text-sm font-medium ${
+                    {(() => {
+                      const targetId = t.source_entity_id || t.project_id;
+                      const titleCls = `text-sm font-medium ${
                         t.done
                           ? "line-through text-[var(--text-muted)]"
                           : "text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {cleanTaskTitle(t.title)}
-                    </div>
+                      }`;
+                      return targetId ? (
+                        <Link
+                          href={`/entity/${targetId}`}
+                          title="Open source page"
+                          className={`${titleCls} hover:text-[var(--accent-text)] hover:underline`}
+                        >
+                          {cleanTaskTitle(t.title)}
+                        </Link>
+                      ) : (
+                        <div className={titleCls}>
+                          {cleanTaskTitle(t.title)}
+                        </div>
+                      );
+                    })()}
                     <div className="flex items-center gap-2 flex-wrap mt-1 text-[11px] text-[var(--text-muted)]">
                       {t.project_title && t.project_id && (
                         <Link
@@ -645,11 +689,31 @@ export default function TasksPage() {
                           {t.project_title}
                         </Link>
                       )}
-                      {t.assignee && (
-                        <span className="rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 px-1.5 py-0.5">
-                          {t.assignee}
-                        </span>
-                      )}
+                      <select
+                        value={t.assignee}
+                        onChange={(e) =>
+                          handleUpdateField(t.id, {
+                            assignee: e.target.value,
+                          })
+                        }
+                        aria-label="Task owner"
+                        className="rounded border bg-[var(--bg-inset)] px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-400"
+                      >
+                        <option value="">Unassigned</option>
+                        {stakeholders.map((s) => (
+                          <option key={s.id} value={s.title}>
+                            {s.title}
+                          </option>
+                        ))}
+                        {t.assignee &&
+                          !stakeholders.some(
+                            (s) =>
+                              s.title.toLowerCase() ===
+                              t.assignee.toLowerCase()
+                          ) && (
+                            <option value={t.assignee}>{t.assignee}</option>
+                          )}
+                      </select>
                       {(() => {
                         const teamsUrl = getTaskTeamsUrl(t);
                         return teamsUrl ? (
@@ -700,15 +764,14 @@ export default function TasksPage() {
                     }
                     className="rounded border bg-[var(--bg-app)] px-2 py-1 text-[11px]"
                   />
-                  {!t.source_entity_id && (
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(t.id)}
-                      className="p-1 rounded hover:bg-rose-500/15 text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(t.id)}
+                    title="Delete task"
+                    className="p-1 rounded hover:bg-rose-500/15 text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             ))

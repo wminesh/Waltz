@@ -1164,33 +1164,69 @@ export default function EntityDetailPage() {
                 </p>
               ) : (
                 tasks.map((t) => (
-                  <label
+                  <div
                     key={t.id}
-                    className="flex items-center justify-between gap-3 px-4 py-3 cursor-pointer"
+                    className="flex items-center justify-between gap-3 px-4 py-3"
                   >
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <input
                         type="checkbox"
                         checked={t.done}
                         onChange={() => handleToggleTask(t)}
-                        className="h-4 w-4 rounded accent-[var(--accent)]"
+                        className="h-4 w-4 rounded accent-[var(--accent)] cursor-pointer shrink-0"
                       />
-                      <span
-                        className={`text-sm ${
-                          t.done
-                            ? "line-through text-[var(--text-muted)]"
-                            : "text-[var(--text-primary)]"
-                        }`}
-                      >
-                        {cleanTaskTitle(t.title)}
-                      </span>
+                      {t.source_entity_id && t.source_entity_id !== entity.id ? (
+                        <Link
+                          href={`/entity/${t.source_entity_id}`}
+                          className={`text-sm hover:text-[var(--accent-text)] hover:underline truncate ${
+                            t.done
+                              ? "line-through text-[var(--text-muted)]"
+                              : "text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {cleanTaskTitle(t.title)}
+                        </Link>
+                      ) : (
+                        <span
+                          className={`text-sm truncate ${
+                            t.done
+                              ? "line-through text-[var(--text-muted)]"
+                              : "text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {cleanTaskTitle(t.title)}
+                        </span>
+                      )}
                     </div>
-                    {t.assignee && (
-                      <span className="text-xs text-rose-600 dark:text-rose-400">
-                        {t.assignee}
-                      </span>
-                    )}
-                  </label>
+                    <select
+                      value={t.assignee}
+                      onChange={async (e) => {
+                        await fetch(`/api/tasks/${t.id}`, {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ assignee: e.target.value }),
+                        });
+                        triggerRefresh();
+                      }}
+                      aria-label="Task owner"
+                      className="rounded border bg-[var(--bg-app)] px-2 py-0.5 text-xs text-rose-600 dark:text-rose-400 shrink-0"
+                    >
+                      <option value="">Unassigned</option>
+                      {allEntities
+                        .filter((e) => e.type === "stakeholder")
+                        .map((s) => (
+                          <option key={s.id} value={s.title}>
+                            {s.title}
+                          </option>
+                        ))}
+                      {t.assignee &&
+                        !allEntities.some(
+                          (e) =>
+                            e.type === "stakeholder" &&
+                            e.title.toLowerCase() === t.assignee.toLowerCase()
+                        ) && <option value={t.assignee}>{t.assignee}</option>}
+                    </select>
+                  </div>
                 ))
               )}
             </div>

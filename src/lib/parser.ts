@@ -131,3 +131,13 @@ export function toggleCheckboxLine(
   lines[lineIndex] = updated;
   return lines.join("\n");
 }
+
+/**
+ * Remove a specific checkbox line at `lineIndex` from Markdown.
+ */
+export function removeCheckboxLine(markdown: string, lineIndex: number): string {
+  const lines = markdown.split(/\r?\n/);
+  if (lineIndex < 0 || lineIndex >= lines.length) return markdown;
+  lines.splice(lineIndex, 1);
+  return lines.join("\n");
+}

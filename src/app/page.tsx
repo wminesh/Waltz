@@ -151,37 +151,50 @@ export default function InboxPage() {
     });
   }, [openTasks]);
 
-  const loadData = useCallback(async () => {
-    const [capRes, allRes, taskRes] = await Promise.all([
-      fetch("/api/entities?type=capture"),
-      fetch("/api/entities"),
-      fetch("/api/tasks?done=false"),
-    ]);
-    if (capRes.ok) {
-      const d = await capRes.json();
-      setCaptures(d.entities || []);
-    }
-    if (allRes.ok) {
-      const d = await allRes.json();
-      setAllEntities(d.entities || []);
-    }
-    if (taskRes.ok) {
-      const d = await taskRes.json();
-      setOpenTasks(d.tasks || []);
+  const loadData = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const [capRes, allRes, taskRes] = await Promise.all([
+        fetch("/api/entities?type=capture", { signal }),
+        fetch("/api/entities", { signal }),
+        fetch("/api/tasks?done=false", { signal }),
+      ]);
+      if (signal?.aborted) return;
+      if (capRes.ok) {
+        const d = await capRes.json();
+        setCaptures(d.entities || []);
+      }
+      if (allRes.ok) {
+        const d = await allRes.json();
+        setAllEntities(d.entities || []);
+      }
+      if (taskRes.ok) {
+        const d = await taskRes.json();
+        setOpenTasks(d.tasks || []);
+      }
+    } catch {
+      // Ignore aborted or transient network errors during HMR/refresh
     }
   }, []);
 
   const handleToggleTaskDone = async (task: TaskItem) => {
-    await fetch(`/api/tasks/${task.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ done: !task.done }),
-    });
-    triggerRefresh();
+    try {
+      const res = await fetch(`/api/tasks/${task.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ done: !task.done }),
+      });
+      if (res.ok) {
+        triggerRefresh();
+      }
+    } catch {
+      // Ignore transient network errors
+    }
   };
 
   useEffect(() => {
-    loadData();
+    const controller = new AbortController();
+    loadData(controller.signal);
+    return () => controller.abort();
   }, [loadData, refreshTick]);
 
   const entitiesByTitle = useMemo(() => {

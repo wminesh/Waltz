@@ -711,11 +711,31 @@ export function MeetingDetailView({
                 >
                   {t.title}
                 </span>
-                {t.assignee && (
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    @{t.assignee}
-                  </span>
-                )}
+                <select
+                  value={t.assignee}
+                  onChange={async (e) => {
+                    await fetch(`/api/tasks/${t.id}`, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ assignee: e.target.value }),
+                    });
+                    onRefresh();
+                  }}
+                  aria-label="Action item owner"
+                  className="rounded border bg-[var(--bg-app)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                >
+                  <option value="">Unassigned</option>
+                  {stakeholders.map((s) => (
+                    <option key={s.id} value={s.title}>
+                      {s.title}
+                    </option>
+                  ))}
+                  {t.assignee &&
+                    !stakeholders.some(
+                      (s) =>
+                        s.title.toLowerCase() === t.assignee.toLowerCase()
+                    ) && <option value={t.assignee}>{t.assignee}</option>}
+                </select>
                 {t.due_date && (
                   <span className="text-[11px] font-mono text-[var(--text-muted)]">
                     {t.due_date}
