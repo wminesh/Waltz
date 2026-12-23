@@ -1,12 +1,22 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useApp } from "./ThemeProvider";
 import { WikiEditor } from "./WikiEditor";
+import {
+  normalizeFlexibleJsonPayload,
+  tryParseFlexibleJson,
+} from "@/lib/json-normalizer";
 import type { Entity } from "@/lib/types";
-import { CalendarDays, ClipboardPaste, Inbox, Send } from "lucide-react";
+import {
+  CalendarDays,
+  ClipboardPaste,
+  FileJson,
+  Inbox,
+  Send,
+} from "lucide-react";
 
-export type CaptureMode = "capture" | "meeting";
+export type CaptureMode = "capture" | "meeting" | "json";
 
 interface QuickCaptureComposerProps {
   /** Projects list if already loaded by parent; otherwise fetched automatically. */
@@ -33,13 +43,19 @@ export function QuickCaptureComposer({
   onSaved,
   variant = "inline",
 }: QuickCaptureComposerProps) {
-  const { openImportMeeting, triggerRefresh, refreshTick } = useApp();
+  const {
+    openImportMeeting,
+    openImportJsonWithPayload,
+    triggerRefresh,
+    refreshTick,
+  } = useApp();
 
   const [mode, setMode] = useState<CaptureMode>("capture");
   const [body, setBody] = useState("");
   const [projectId, setProjectId] = useState("");
   const [fetchedProjects, setFetchedProjects] = useState<Entity[]>([]);
   const [saving, setSaving] = useState(false);
+  const [jsonError, setJsonError] = useState("");
 
   useEffect(() => {
     if (externalProjects) return;
@@ -52,10 +68,33 @@ export function QuickCaptureComposer({
   }, [externalProjects, refreshTick]);
 
   const projects = externalProjects ?? fetchedProjects;
+  const detectedJson = useMemo(
+    () => (mode === "capture" ? tryParseFlexibleJson(body) : null),
+    [mode, body]
+  );
 
   const resetForm = () => {
     setBody("");
     setProjectId("");
+    setJsonError("");
+  };
+
+  const handleImportJsonText = () => {
+    if (!body.trim()) return;
+    setJsonError("");
+    try {
+      const parsed = JSON.parse(body);
+      const normalized = normalizeFlexibleJsonPayload(parsed);
+      resetForm();
+      onSaved?.();
+      openImportJsonWithPayload(normalized);
+    } catch (err) {
+      setJsonError(
+        err instanceof Error
+          ? err.message
+          : "Invalid JSON. Check syntax and structure."
+      );
+    }
   };
 
   const handleParseAsReport = () => {
@@ -71,6 +110,10 @@ export function QuickCaptureComposer({
     if (!body.trim()) return;
     if (mode === "meeting") {
       handleParseAsReport();
+      return;
+    }
+    if (mode === "json") {
+      handleImportJsonText();
       return;
     }
 
@@ -145,6 +188,26 @@ export function QuickCaptureComposer({
           />
           Meeting Notes
         </button>
+        <button
+          type="button"
+          aria-pressed={mode === "json"}
+          onClick={() => {
+            setMode("json");
+            setJsonError("");
+          }}
+          className={`inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 font-medium transition-colors ${
+            mode === "json"
+              ? "bg-violet-700 text-white shadow-[var(--shadow-sm)]"
+              : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          }`}
+        >
+          <FileJson
+            className={`w-3.5 h-3.5 ${
+              mode === "json" ? "text-white" : "text-violet-500"
+            }`}
+          />
+          Structured JSON
+        </button>
       </div>
 
       <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
@@ -186,17 +249,63 @@ export function QuickCaptureComposer({
           </select>
         )}
 
-        <WikiEditor
-          value={body}
-          onChange={setBody}
-          rows={mode === "meeting" ? meetingRows : captureRows}
-          onSubmitShortcut={handleSubmit}
-          placeholder={
-            mode === "meeting"
-              ? "Paste meeting notes or ChatGPT report to parse into Summary, Outcomes, Blockers, Tasks, Decisions & Stakeholders..."
-              : "Dump context, meeting snippet, or idea... Type [[ to link or create entities, # for tags, - [ ] for action items"
-          }
-        />
+        {mode === "json" ? (
+          <div className="space-y-2">
+            <textarea
+              value={body}
+              onChange={(e) => {
+                setBody(e.target.value);
+                if (jsonError) setJsonError("");
+              }}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  handleImportJsonText();
+                }
+              }}
+              rows={meetingRows}
+              placeholder={`Paste structured JSON, e.g.:\n{\n  "stakeholders": [{ "name": "Alex Kim", "role": "PM", "email": "alex@co.com" }],\n  "projects": [{ "title": "Q2 Onboarding", "horizon": "now", "status": "planned" }],\n  "tasks": [{ "title": "Draft launch plan", "owner": "Alex Kim", "priority": "high" }]\n}`}
+              className="w-full rounded-md border bg-[var(--bg-card)] px-3 py-2.5 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-strong)] focus:ring-2 focus:ring-[var(--accent-soft)] font-mono"
+            />
+            {jsonError && (
+              <p className="text-xs text-rose-600 dark:text-rose-400">
+                {jsonError}
+              </p>
+            )}
+          </div>
+        ) : (
+          <WikiEditor
+            value={body}
+            onChange={setBody}
+            rows={mode === "meeting" ? meetingRows : captureRows}
+            onSubmitShortcut={handleSubmit}
+            placeholder={
+              mode === "meeting"
+                ? "Paste meeting notes or ChatGPT report to parse into Summary, Outcomes, Blockers, Tasks, Decisions & Stakeholders..."
+                : "Dump context, meeting snippet, or idea... Type [[ to link or create entities, # for tags, - [ ] for action items"
+            }
+          />
+        )}
+
+        {detectedJson && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs">
+            <span className="text-violet-700 dark:text-violet-300">
+              Structured JSON detected ({detectedJson.entities.length} entities
+              {detectedJson.tasks?.length
+                ? `, ${detectedJson.tasks.length} tasks`
+                : ""}
+              ) — preview &amp; import instead of saving as a raw note?
+            </span>
+            <button
+              type="button"
+              onClick={handleImportJsonText}
+              className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 hover:bg-violet-500 px-2.5 py-1 text-[11px] font-medium text-white shrink-0"
+            >
+              <FileJson className="w-3 h-3" />
+              Preview &amp; Import
+            </button>
+          </div>
+        )}
 
         <div className="flex items-center justify-between pt-0.5">
           <span className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
@@ -204,7 +313,11 @@ export function QuickCaptureComposer({
               ⌘↵
             </kbd>
             <span>
-              {mode === "meeting" ? "to parse & import" : "to save to inbox"}
+              {mode === "meeting"
+                ? "to parse & import"
+                : mode === "json"
+                  ? "to preview & import JSON"
+                  : "to save to inbox"}
             </span>
           </span>
           <div className="flex items-center gap-2">
@@ -224,13 +337,20 @@ export function QuickCaptureComposer({
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md disabled:opacity-45 text-white text-xs font-medium transition-colors shadow-[var(--shadow-sm)] ${
                 mode === "meeting"
                   ? "bg-emerald-700 hover:bg-emerald-600"
-                  : "bg-[var(--accent)] hover:bg-[var(--accent-hover)]"
+                  : mode === "json"
+                    ? "bg-violet-700 hover:bg-violet-600"
+                    : "bg-[var(--accent)] hover:bg-[var(--accent-hover)]"
               }`}
             >
               {mode === "meeting" ? (
                 <>
                   <ClipboardPaste className="w-3.5 h-3.5" />
                   <span>Parse &amp; Import</span>
+                </>
+              ) : mode === "json" ? (
+                <>
+                  <FileJson className="w-3.5 h-3.5" />
+                  <span>Preview &amp; Import</span>
                 </>
               ) : (
                 <>

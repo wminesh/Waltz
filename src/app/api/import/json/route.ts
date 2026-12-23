@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { importAllJson, type JsonImportPayload } from "@/lib/db";
+import { importAllJson } from "@/lib/db";
+import { normalizeFlexibleJsonPayload } from "@/lib/json-normalizer";
 import type { ImportEntityResolution } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -13,8 +14,9 @@ export async function POST(req: NextRequest) {
         ? "replace"
         : "merge";
 
-    const payload: JsonImportPayload =
+    const raw =
       body && body.data && typeof body.data === "object" ? body.data : body;
+    const payload = normalizeFlexibleJsonPayload(raw);
 
     const resolutions =
       body &&

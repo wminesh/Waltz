@@ -11,6 +11,11 @@ import { EntityTypeBadge, StatusBadge } from "@/components/EntityBadge";
 import type { Entity, EntityType, TaskItem } from "@/lib/types";
 import { cleanTaskTitle, toggleCheckboxLine } from "@/lib/parser";
 import {
+  CURRENT_USER_NAME,
+  isEntityRelatedToUser,
+  isTaskOnMyPlate,
+} from "@/lib/user";
+import {
   buildTeamsChatUrl,
   findStakeholderByName,
   resolveStakeholderTeamsInput,
@@ -19,6 +24,7 @@ import {
   AlertOctagon,
   Archive,
   ArrowRightLeft,
+  ArrowUpRight,
   BellOff,
   Check,
   CheckSquare,
@@ -40,6 +46,7 @@ export default function InboxPage() {
   const [captures, setCaptures] = useState<Entity[]>([]);
   const [allEntities, setAllEntities] = useState<Entity[]>([]);
   const [openTasks, setOpenTasks] = useState<TaskItem[]>([]);
+  const [scope, setScope] = useState<"mine" | "all">("mine");
   const [tab, setTab] = useState<FilterTab>("unprocessed");
   const [tagFilter, setTagFilter] = useState<string>("");
   const [snoozedNudges, setSnoozedNudges] = useState<Record<string, number>>(
@@ -95,25 +102,58 @@ export default function InboxPage() {
     [allEntities]
   );
 
+  const entitiesById = useMemo(
+    () => new Map(allEntities.map((e) => [e.id, e])),
+    [allEntities]
+  );
+
+  const { myEntityIds, myProjectIds } = useMemo(() => {
+    const eIds = new Set<string>();
+    const pIds = new Set<string>();
+    for (const e of allEntities) {
+      if (isEntityRelatedToUser(e)) {
+        eIds.add(e.id);
+        if (e.type === "project") pIds.add(e.id);
+        if (e.meta.projectId) pIds.add(e.meta.projectId);
+      }
+    }
+    for (const t of openTasks) {
+      if (isTaskOnMyPlate(t)) {
+        if (t.project_id) pIds.add(t.project_id);
+        if (t.source_entity_id) eIds.add(t.source_entity_id);
+      }
+    }
+    return { myEntityIds: eIds, myProjectIds: pIds };
+  }, [allEntities, openTasks]);
+
   const pendingDecisions = useMemo(
     () =>
       allEntities.filter(
         (e) =>
           e.type === "decision" &&
-          (e.status === "proposed" || e.status === "revisited" || !e.status)
+          (e.status === "proposed" || e.status === "revisited" || !e.status) &&
+          (scope === "all" || isEntityRelatedToUser(e, myProjectIds))
       ),
-    [allEntities]
+    [allEntities, scope, myProjectIds]
   );
 
   const blockedProjects = useMemo(
-    () => projects.filter((p) => p.status === "blocked"),
-    [projects]
+    () =>
+      projects.filter(
+        (p) =>
+          p.status === "blocked" &&
+          (scope === "all" || isEntityRelatedToUser(p, myProjectIds))
+      ),
+    [projects, scope, myProjectIds]
   );
 
   const meetingBlockers = useMemo(() => {
     const items: Array<{ meetingId: string; meetingTitle: string; blocker: string }> = [];
     for (const e of allEntities) {
       if (e.type === "meeting" && e.meta.blockers?.length) {
+        if (scope === "mine" && !isEntityRelatedToUser(e, myProjectIds)) {
+          continue;
+        }
         for (const b of e.meta.blockers) {
           if (b.trim()) {
             items.push({
@@ -126,22 +166,27 @@ export default function InboxPage() {
       }
     }
     return items;
-  }, [allEntities]);
+  }, [allEntities, scope, myProjectIds]);
 
   const plannedAndNowProjects = useMemo(
     () =>
       projects.filter(
         (p) =>
-          p.horizon === "now" ||
-          p.status === "in_progress" ||
-          p.status === "planned"
+          (p.horizon === "now" ||
+            p.status === "in_progress" ||
+            p.status === "planned") &&
+          (scope === "all" || isEntityRelatedToUser(p, myProjectIds))
       ),
-    [projects]
+    [projects, scope, myProjectIds]
   );
 
   const sortedOpenTasks = useMemo(() => {
     const prioRank: Record<string, number> = { high: 0, medium: 1, low: 2 };
-    return [...openTasks].sort((a, b) => {
+    const scoped =
+      scope === "all"
+        ? openTasks
+        : openTasks.filter((t) => isTaskOnMyPlate(t, myEntityIds));
+    return [...scoped].sort((a, b) => {
       if (a.due_date && b.due_date && a.due_date !== b.due_date) {
         return a.due_date.localeCompare(b.due_date);
       }
@@ -149,7 +194,7 @@ export default function InboxPage() {
       if (!a.due_date && b.due_date) return 1;
       return (prioRank[a.priority] ?? 1) - (prioRank[b.priority] ?? 1);
     });
-  }, [openTasks]);
+  }, [openTasks, scope, myEntityIds]);
 
   const loadData = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -387,7 +432,7 @@ export default function InboxPage() {
   return (
     <div className="max-w-7xl mx-auto space-y-6">
       {/* Page Header */}
-      <div className="flex items-end justify-between gap-4 border-b pb-4">
+      <div className="flex items-end justify-between gap-4 flex-wrap border-b pb-4">
         <div>
           <div className="flex items-center gap-2.5">
             <HomeIcon className="w-5 h-5 text-[var(--accent-text)]" />
@@ -406,8 +451,35 @@ export default function InboxPage() {
             )}
           </div>
           <p className="text-xs text-[var(--text-muted)] mt-1">
-            Your daily command center — open tasks, pending decisions, blockers, planned projects, and inbox triage.
+            {scope === "mine"
+              ? `Focused on ${CURRENT_USER_NAME} — linked tasks, decisions, blockers, and projects.`
+              : "All workspace open tasks, pending decisions, blockers, planned projects, and inbox triage."}
           </p>
+        </div>
+
+        <div className="inline-flex rounded-md border bg-[var(--bg-inset)] p-0.5">
+          <button
+            type="button"
+            onClick={() => setScope("mine")}
+            className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
+              scope === "mine"
+                ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            My Focus
+          </button>
+          <button
+            type="button"
+            onClick={() => setScope("all")}
+            className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
+              scope === "all"
+                ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            All Workspace
+          </button>
         </div>
       </div>
 
@@ -546,10 +618,27 @@ export default function InboxPage() {
                                 {t.project_title}
                               </Link>
                             )}
-                            {t.assignee && (
-                              <span className="rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 px-1.5 py-0.5">
-                                {t.assignee}
-                              </span>
+                            {t.assignee &&
+                              (stk ? (
+                                <Link
+                                  href={`/entity/${stk.id}`}
+                                  className="rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 px-1.5 py-0.5 hover:bg-rose-500/20 transition-colors"
+                                >
+                                  {t.assignee}
+                                </Link>
+                              ) : (
+                                <span className="rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 px-1.5 py-0.5">
+                                  {t.assignee}
+                                </span>
+                              ))}
+                            {t.source_entity_id && t.source_entity_title && (
+                              <Link
+                                href={`/entity/${t.source_entity_id}`}
+                                className="inline-flex items-center gap-0.5 hover:text-[var(--accent-text)] transition-colors"
+                              >
+                                From: {t.source_entity_title}
+                                <ArrowUpRight className="w-3 h-3" />
+                              </Link>
                             )}
                             {t.due_date && (
                               <span
@@ -644,7 +733,7 @@ export default function InboxPage() {
                       className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-[var(--bg-hover)]/40"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <Link
                             href={`/entity/${d.id}`}
                             className="text-xs font-medium text-[var(--text-primary)] hover:text-amber-600 dark:hover:text-amber-400 truncate"
@@ -652,6 +741,14 @@ export default function InboxPage() {
                             {d.title}
                           </Link>
                           <StatusBadge status={d.status} />
+                          {d.meta.projectId && entitiesById.get(d.meta.projectId) && (
+                            <Link
+                              href={`/entity/${d.meta.projectId}`}
+                              className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 text-[10px] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                            >
+                              {entitiesById.get(d.meta.projectId)?.title}
+                            </Link>
+                          )}
                         </div>
                         {d.meta.decision && (
                           <p className="text-[11px] text-[var(--text-muted)] line-clamp-1 mt-0.5">

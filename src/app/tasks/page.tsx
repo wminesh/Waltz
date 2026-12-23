@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useApp } from "@/components/ThemeProvider";
 import { cleanTaskTitle } from "@/lib/parser";
+import { isTaskOnMyPlate } from "@/lib/user";
 import {
   buildTeamsChatUrl,
   findStakeholderByName,
@@ -16,8 +17,10 @@ import {
   Columns3,
   List,
   MessageSquare,
+  Pencil,
   Plus,
   Trash2,
+  X,
 } from "lucide-react";
 
 type TaskPriority = "high" | "medium" | "low";
@@ -67,10 +70,6 @@ export default function TasksPage() {
   const [ownershipFilter, setOwnershipFilter] = useState<
     "all" | "mine" | "others"
   >("all");
-  const [myName, setMyName] = useState<string>(() => {
-    if (typeof window === "undefined") return "";
-    return localStorage.getItem("waltz-my-name") || "";
-  });
   const [projectFilter, setProjectFilter] = useState("");
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<KanbanColumnKey | null>(null);
@@ -81,6 +80,16 @@ export default function TasksPage() {
   const [newAssignee, setNewAssignee] = useState("");
   const [newDueDate, setNewDueDate] = useState("");
   const [newPriority, setNewPriority] = useState<TaskPriority>("medium");
+
+  // Task detail / edit modal
+  const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editProjectId, setEditProjectId] = useState("");
+  const [editAssignee, setEditAssignee] = useState("");
+  const [editDueDate, setEditDueDate] = useState("");
+  const [editPriority, setEditPriority] = useState<TaskPriority>("medium");
+  const [editDone, setEditDone] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
 
   const load = useCallback(async () => {
     const [tRes, pRes, sRes] = await Promise.all([
@@ -150,7 +159,12 @@ export default function TasksPage() {
 
   const handleUpdateField = async (
     id: string,
-    patch: Partial<Pick<TaskItem, "priority" | "due_date" | "done" | "assignee">>
+    patch: Partial<
+      Pick<
+        TaskItem,
+        "title" | "project_id" | "priority" | "due_date" | "done" | "assignee"
+      >
+    >
   ) => {
     await fetch(`/api/tasks/${id}`, {
       method: "PATCH",
@@ -158,6 +172,35 @@ export default function TasksPage() {
       body: JSON.stringify(patch),
     });
     triggerRefresh();
+  };
+
+  const openEditTask = (t: TaskItem) => {
+    setEditingTask(t);
+    setEditTitle(cleanTaskTitle(t.title));
+    setEditProjectId(t.project_id || "");
+    setEditAssignee(t.assignee || "");
+    setEditDueDate(t.due_date || "");
+    setEditPriority((t.priority as TaskPriority) || "medium");
+    setEditDone(t.done);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTask || !editTitle.trim()) return;
+    setEditSaving(true);
+    try {
+      await handleUpdateField(editingTask.id, {
+        title: editTitle.trim(),
+        project_id: editProjectId || null,
+        assignee: editAssignee.trim(),
+        due_date: editDueDate,
+        priority: editPriority,
+        done: editDone,
+      });
+      setEditingTask(null);
+    } finally {
+      setEditSaving(false);
+    }
   };
 
   const handleDropToColumn = async (taskId: string, col: KanbanColumnKey) => {
@@ -186,13 +229,7 @@ export default function TasksPage() {
   };
 
   const isOnMyPlate = (task: TaskItem): boolean => {
-    const assignee = (task.assignee || "").trim().toLowerCase();
-    if (!assignee || assignee === "me" || assignee === "self") return true;
-    const me = myName.trim().toLowerCase();
-    if (!me) return false;
-    return (
-      assignee === me || assignee.includes(me) || me.includes(assignee)
-    );
+    return isTaskOnMyPlate(task);
   };
 
   const baseProjectFiltered = tasks.filter((t) => {
@@ -401,25 +438,6 @@ export default function TasksPage() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] text-[var(--text-muted)]">Me:</span>
-            <input
-              list="waltz-me-options"
-              value={myName}
-              onChange={(e) => {
-                setMyName(e.target.value);
-                localStorage.setItem("waltz-my-name", e.target.value);
-              }}
-              placeholder="Your name..."
-              className="w-36 rounded-md border bg-[var(--bg-card)] px-2.5 py-1 text-xs"
-            />
-            <datalist id="waltz-me-options">
-              {stakeholders.map((s) => (
-                <option key={s.id} value={s.title} />
-              ))}
-            </datalist>
-          </div>
-
           <select
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
@@ -522,11 +540,23 @@ export default function TasksPage() {
                                 {cleanTaskTitle(t.title)}
                               </Link>
                             ) : (
-                              <div className={titleCls}>
+                              <button
+                                type="button"
+                                onClick={() => openEditTask(t)}
+                                className={`${titleCls} text-left hover:text-[var(--accent-text)] hover:underline`}
+                              >
                                 {cleanTaskTitle(t.title)}
-                              </div>
+                              </button>
                             );
                           })()}
+                          <button
+                            type="button"
+                            onClick={() => openEditTask(t)}
+                            title="Edit task details"
+                            className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleDelete(t.id)}
@@ -537,71 +567,67 @@ export default function TasksPage() {
                           </button>
                         </div>
 
-                        {(t.project_title ||
-                          t.assignee ||
-                          (t.source_entity_id && t.source_entity_title)) && (
-                          <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--text-muted)]">
-                            {t.project_title && t.project_id && (
-                              <Link
-                                href={`/entity/${t.project_id}`}
-                                className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] truncate max-w-[160px]"
-                              >
-                                {t.project_title}
-                              </Link>
-                            )}
-                            <select
-                              value={t.assignee}
-                              onChange={(e) =>
-                                handleUpdateField(t.id, {
-                                  assignee: e.target.value,
-                                })
-                              }
-                              aria-label="Task owner"
-                              className="rounded border bg-[var(--bg-inset)] px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-400 max-w-[140px]"
+                        <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--text-muted)]">
+                          {t.project_title && t.project_id && (
+                            <Link
+                              href={`/entity/${t.project_id}`}
+                              className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] truncate max-w-[160px]"
                             >
-                              <option value="">Unassigned</option>
-                              {stakeholders.map((s) => (
-                                <option key={s.id} value={s.title}>
-                                  {s.title}
+                              {t.project_title}
+                            </Link>
+                          )}
+                          <select
+                            value={t.assignee}
+                            onChange={(e) =>
+                              handleUpdateField(t.id, {
+                                assignee: e.target.value,
+                              })
+                            }
+                            aria-label="Task owner"
+                            className="rounded border bg-[var(--bg-inset)] px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-400 max-w-[140px]"
+                          >
+                            <option value="">Unassigned</option>
+                            {stakeholders.map((s) => (
+                              <option key={s.id} value={s.title}>
+                                {s.title}
+                              </option>
+                            ))}
+                            {t.assignee &&
+                              !stakeholders.some(
+                                (s) =>
+                                  s.title.toLowerCase() ===
+                                  t.assignee.toLowerCase()
+                              ) && (
+                                <option value={t.assignee}>
+                                  {t.assignee}
                                 </option>
-                              ))}
-                              {t.assignee &&
-                                !stakeholders.some(
-                                  (s) =>
-                                    s.title.toLowerCase() ===
-                                    t.assignee.toLowerCase()
-                                ) && (
-                                  <option value={t.assignee}>
-                                    {t.assignee}
-                                  </option>
-                                )}
-                            </select>
-                            {(() => {
-                              const teamsUrl = getTaskTeamsUrl(t);
-                              return teamsUrl ? (
-                                <a
-                                  href={teamsUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  title={`Send Teams reminder to ${t.assignee}`}
-                                  className="inline-flex items-center gap-1 rounded bg-indigo-500/10 hover:bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-300"
-                                >
-                                  <MessageSquare className="w-3 h-3" />
-                                  Teams
-                                </a>
-                              ) : null;
-                            })()}
-                            {t.source_entity_id && t.source_entity_title && (
-                              <Link
-                                href={`/entity/${t.source_entity_id}`}
-                                className="inline-flex items-center gap-0.5 hover:text-[var(--accent-text)] truncate max-w-[180px]"
+                              )}
+                          </select>
+                          {(() => {
+                            const teamsUrl = getTaskTeamsUrl(t);
+                            return teamsUrl ? (
+                              <a
+                                href={teamsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={`Send Teams reminder to ${t.assignee}`}
+                                className="inline-flex items-center gap-1 rounded bg-indigo-500/10 hover:bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-300"
                               >
-                                {t.source_entity_title}
-                                <ArrowUpRight className="w-3 h-3 shrink-0" />
-                              </Link>
-                            )}
-                          </div>
-                        )}
+                                <MessageSquare className="w-3 h-3" />
+                                Teams
+                              </a>
+                            ) : null;
+                          })()}
+                          {t.source_entity_id && t.source_entity_title && (
+                            <Link
+                              href={`/entity/${t.source_entity_id}`}
+                              className="inline-flex items-center gap-0.5 hover:text-[var(--accent-text)] truncate max-w-[180px]"
+                            >
+                              {t.source_entity_title}
+                              <ArrowUpRight className="w-3 h-3 shrink-0" />
+                            </Link>
+                          )}
+                        </div>
 
                         <div className="flex items-center justify-between gap-2 pt-1 border-t">
                           <input
@@ -675,9 +701,13 @@ export default function TasksPage() {
                           {cleanTaskTitle(t.title)}
                         </Link>
                       ) : (
-                        <div className={titleCls}>
+                        <button
+                          type="button"
+                          onClick={() => openEditTask(t)}
+                          className={`${titleCls} text-left hover:text-[var(--accent-text)] hover:underline`}
+                        >
                           {cleanTaskTitle(t.title)}
-                        </div>
+                        </button>
                       );
                     })()}
                     <div className="flex items-center gap-2 flex-wrap mt-1 text-[11px] text-[var(--text-muted)]">
@@ -766,6 +796,14 @@ export default function TasksPage() {
                   />
                   <button
                     type="button"
+                    onClick={() => openEditTask(t)}
+                    title="Edit task details"
+                    className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleDelete(t.id)}
                     title="Delete task"
                     className="p-1 rounded hover:bg-rose-500/15 text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400"
@@ -776,6 +814,170 @@ export default function TasksPage() {
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {editingTask && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 backdrop-blur-xs pt-[10vh] px-4"
+          onClick={() => setEditingTask(null)}
+        >
+          <form
+            onSubmit={handleSaveEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-xl border bg-[var(--bg-elevated)] shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between border-b px-4 py-3">
+              <div className="text-sm font-semibold">Edit Action Item</div>
+              <button
+                type="button"
+                onClick={() => setEditingTask(null)}
+                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-muted)]">
+                  Task Title
+                </label>
+                <input
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="w-full rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-[var(--text-muted)]">
+                    Project
+                  </label>
+                  <select
+                    value={editProjectId}
+                    onChange={(e) => setEditProjectId(e.target.value)}
+                    className="w-full rounded-md border bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">No project</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-[var(--text-muted)]">
+                    Owner / Assignee
+                  </label>
+                  <select
+                    value={editAssignee}
+                    onChange={(e) => setEditAssignee(e.target.value)}
+                    className="w-full rounded-md border bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">Unassigned</option>
+                    {stakeholders.map((s) => (
+                      <option key={s.id} value={s.title}>
+                        {s.title}
+                      </option>
+                    ))}
+                    {editAssignee &&
+                      !stakeholders.some(
+                        (s) =>
+                          s.title.toLowerCase() === editAssignee.toLowerCase()
+                      ) && (
+                        <option value={editAssignee}>{editAssignee}</option>
+                      )}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-[var(--text-muted)]">
+                    Due Date
+                  </label>
+                  <input
+                    type="date"
+                    value={editDueDate}
+                    onChange={(e) => setEditDueDate(e.target.value)}
+                    className="w-full rounded-md border bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-[var(--text-muted)]">
+                    Priority
+                  </label>
+                  <select
+                    value={editPriority}
+                    onChange={(e) =>
+                      setEditPriority(e.target.value as TaskPriority)
+                    }
+                    className="w-full rounded-md border bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editDone}
+                  onChange={(e) => setEditDone(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[var(--accent)]"
+                />
+                Mark as completed
+              </label>
+
+              {editingTask.source_entity_id && editingTask.source_entity_title && (
+                <div className="text-xs text-[var(--text-muted)] pt-1">
+                  Source:{" "}
+                  <Link
+                    href={`/entity/${editingTask.source_entity_id}`}
+                    className="text-[var(--accent-text)] hover:underline inline-flex items-center gap-0.5"
+                  >
+                    {editingTask.source_entity_title}
+                    <ArrowUpRight className="w-3 h-3" />
+                  </Link>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-2 border-t">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const id = editingTask.id;
+                    setEditingTask(null);
+                    await handleDelete(id);
+                  }}
+                  className="px-2.5 py-1.5 rounded-md text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                >
+                  Delete Task
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingTask(null)}
+                    className="px-3 py-1.5 rounded-md text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={editSaving || !editTitle.trim()}
+                    className="px-3.5 py-1.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-fg)] text-xs font-medium"
+                  >
+                    {editSaving ? "Saving..." : "Save Changes"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </form>
         </div>
       )}
     </div>

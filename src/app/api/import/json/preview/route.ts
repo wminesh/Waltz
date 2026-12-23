@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { previewJsonImport, type JsonImportPayload } from "@/lib/db";
+import { previewJsonImport } from "@/lib/db";
+import { normalizeFlexibleJsonPayload } from "@/lib/json-normalizer";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const payload: JsonImportPayload =
+    const raw =
       body && body.data && typeof body.data === "object" ? body.data : body;
+    const payload = normalizeFlexibleJsonPayload(raw);
     const preview = previewJsonImport(payload);
     return NextResponse.json({ ok: true, preview });
   } catch (err) {
