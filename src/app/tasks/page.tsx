@@ -61,7 +61,16 @@ export default function TasksPage() {
   const [projects, setProjects] = useState<Entity[]>([]);
   const [stakeholders, setStakeholders] = useState<Entity[]>([]);
   const [viewMode, setViewMode] = useState<"board" | "list">("board");
-  const [doneFilter, setDoneFilter] = useState<"open" | "done" | "all">("open");
+  const [doneFilter, setDoneFilter] = useState<
+    "open" | "done" | "all" | "archived"
+  >("open");
+  const [ownershipFilter, setOwnershipFilter] = useState<
+    "all" | "mine" | "others"
+  >("all");
+  const [myName, setMyName] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return localStorage.getItem("waltz-my-name") || "";
+  });
   const [projectFilter, setProjectFilter] = useState("");
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<KanbanColumnKey | null>(null);
@@ -75,7 +84,7 @@ export default function TasksPage() {
 
   const load = useCallback(async () => {
     const [tRes, pRes, sRes] = await Promise.all([
-      fetch("/api/tasks"),
+      fetch("/api/tasks?includeArchived=true"),
       fetch("/api/entities?type=project"),
       fetch("/api/entities?type=stakeholder"),
     ]);
@@ -176,16 +185,47 @@ export default function TasksPage() {
     triggerRefresh();
   };
 
-  const projectFiltered = tasks.filter((t) => {
+  const isOnMyPlate = (task: TaskItem): boolean => {
+    const assignee = (task.assignee || "").trim().toLowerCase();
+    if (!assignee || assignee === "me" || assignee === "self") return true;
+    const me = myName.trim().toLowerCase();
+    if (!me) return false;
+    return (
+      assignee === me || assignee.includes(me) || me.includes(assignee)
+    );
+  };
+
+  const baseProjectFiltered = tasks.filter((t) => {
+    if (t.archived_at) return false;
     if (projectFilter && t.project_id !== projectFilter) return false;
     return true;
   });
 
-  const listFiltered = projectFiltered.filter((t) => {
-    if (doneFilter === "open" && t.done) return false;
-    if (doneFilter === "done" && !t.done) return false;
+  const archivedTasks = tasks.filter((t) => {
+    if (!t.archived_at) return false;
+    if (projectFilter && t.project_id !== projectFilter) return false;
+    if (ownershipFilter === "mine") return isOnMyPlate(t);
+    if (ownershipFilter === "others") return !isOnMyPlate(t);
     return true;
   });
+
+  const mineCount = baseProjectFiltered.filter((t) => isOnMyPlate(t)).length;
+  const othersCount = baseProjectFiltered.length - mineCount;
+
+  const projectFiltered = baseProjectFiltered.filter((t) => {
+    if (ownershipFilter === "mine") return isOnMyPlate(t);
+    if (ownershipFilter === "others") return !isOnMyPlate(t);
+    return true;
+  });
+
+  const listFiltered =
+    doneFilter === "archived"
+      ? archivedTasks
+      : projectFiltered.filter((t) => {
+          if (doneFilter === "open" && t.done) return false;
+          if (doneFilter === "done" && !t.done) return false;
+          return true;
+        });
 
   return (
     <div className="max-w-7xl mx-auto space-y-5">
@@ -290,48 +330,109 @@ export default function TasksPage() {
 
       {/* Filters */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        {viewMode === "list" ? (
+        <div className="flex items-center gap-2 flex-wrap">
           <div className="inline-flex rounded-md border bg-[var(--bg-inset)] p-0.5">
             {(
               [
-                ["open", "Open"],
-                ["done", "Done"],
-                ["all", "All"],
+                ["all", `All (${baseProjectFiltered.length})`],
+                ["mine", `On My Plate (${mineCount})`],
+                ["others", `Not on My Plate (${othersCount})`],
               ] as const
             ).map(([k, lbl]) => (
               <button
                 key={k}
                 type="button"
-                onClick={() => setDoneFilter(k)}
-                className={`px-3 py-1 rounded text-xs font-medium ${
-                  doneFilter === k
+                onClick={() => setOwnershipFilter(k)}
+                className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
+                  ownershipFilter === k
                     ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                    : "text-[var(--text-secondary)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 {lbl}
               </button>
             ))}
           </div>
-        ) : (
-          <div className="font-mono tabular-nums text-xs text-[var(--text-muted)]">
-            {projectFiltered.filter((t) => !t.done).length} open ·{" "}
-            {projectFiltered.filter((t) => t.done).length} done
-          </div>
-        )}
 
-        <select
-          value={projectFilter}
-          onChange={(e) => setProjectFilter(e.target.value)}
-          className="rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs"
-        >
-          <option value="">All Projects</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.title}
-            </option>
-          ))}
-        </select>
+          {viewMode === "list" ? (
+            <div className="inline-flex rounded-md border bg-[var(--bg-inset)] p-0.5">
+              {(
+                [
+                  ["open", "Open"],
+                  ["done", "Done"],
+                  ["all", "All"],
+                  ["archived", `Archived (${archivedTasks.length})`],
+                ] as const
+              ).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setDoneFilter(k)}
+                  className={`px-3 py-1 rounded text-xs font-medium ${
+                    doneFilter === k
+                      ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 font-mono tabular-nums text-xs text-[var(--text-muted)]">
+              <span>
+                {projectFiltered.filter((t) => !t.done).length} open ·{" "}
+                {projectFiltered.filter((t) => t.done).length} done
+              </span>
+              {archivedTasks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode("list");
+                    setDoneFilter("archived");
+                  }}
+                  className="text-[var(--accent-text)] hover:underline"
+                >
+                  {archivedTasks.length} archived
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-[var(--text-muted)]">Me:</span>
+            <input
+              list="waltz-me-options"
+              value={myName}
+              onChange={(e) => {
+                setMyName(e.target.value);
+                localStorage.setItem("waltz-my-name", e.target.value);
+              }}
+              placeholder="Your name..."
+              className="w-36 rounded-md border bg-[var(--bg-card)] px-2.5 py-1 text-xs"
+            />
+            <datalist id="waltz-me-options">
+              {stakeholders.map((s) => (
+                <option key={s.id} value={s.title} />
+              ))}
+            </datalist>
+          </div>
+
+          <select
+            value={projectFilter}
+            onChange={(e) => setProjectFilter(e.target.value)}
+            className="rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs"
+          >
+            <option value="">All Projects</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {viewMode === "board" ? (

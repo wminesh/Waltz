@@ -104,6 +104,7 @@ export interface TaskItem {
   due_date: string;
   priority: "low" | "medium" | "high";
   is_sample: number;
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
 }

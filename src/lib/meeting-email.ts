@@ -4,6 +4,16 @@ import type { Entity, TaskItem } from "./types";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+export function stripMarkdownForPlainText(text: string): string {
+  return text
+    .replace(/\[\[([^[\]]+)\]\]/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/(\*\*|__)(.*?)\1/g, "$2")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .trim();
+}
+
 export function extractEmailFromTeamsInput(raw?: string): string | null {
   const trimmed = (raw || "").trim();
   if (!trimmed) return null;
@@ -61,15 +71,16 @@ export function buildMeetingUpdateBrief(params: {
   const outcomes = meeting.meta.keyOutcomes || [];
   if (outcomes.length > 0) {
     sections.push(
-      "KEY OUTCOMES\n" + outcomes.map((o) => `- ${o}`).join("\n")
+      "KEY OUTCOMES\n" +
+        outcomes.map((o) => `- ${stripMarkdownForPlainText(o)}`).join("\n")
     );
   } else if (meeting.meta.summary) {
-    sections.push("SUMMARY\n" + meeting.meta.summary);
+    sections.push("SUMMARY\n" + stripMarkdownForPlainText(meeting.meta.summary));
   }
 
   if (tasks.length > 0) {
     const lines = tasks.map((t) => {
-      const title = cleanTaskTitle(t.title);
+      const title = stripMarkdownForPlainText(cleanTaskTitle(t.title));
       const meta: string[] = [];
       if (t.assignee) meta.push(`Owner: ${t.assignee}`);
       if (t.due_date) meta.push(`Due: ${t.due_date}`);
@@ -85,7 +96,10 @@ export function buildMeetingUpdateBrief(params: {
     sections.push(
       "DEPENDENCIES\n" +
         deps
-          .map((d) => `- ${d.dependency}${d.affects ? ` (Affects: ${d.affects})` : ""}`)
+          .map(
+            (d) =>
+              `- ${stripMarkdownForPlainText(d.dependency)}${d.affects ? ` (Affects: ${stripMarkdownForPlainText(d.affects)})` : ""}`
+          )
           .join("\n")
     );
   }
@@ -100,11 +114,16 @@ export function buildMeetingUpdateBrief(params: {
 
 export function buildMailtoUrl(params: {
   to: string[];
+  cc?: string[];
   subject: string;
   body: string;
 }): string {
   const recipients = params.to.map((e) => e.trim()).filter(Boolean).join(",");
+  const ccList = (params.cc || []).map((e) => e.trim()).filter(Boolean).join(",");
   // Use encodeURIComponent instead of URLSearchParams so spaces are %20 (not +).
-  const query = `subject=${encodeURIComponent(params.subject)}&body=${encodeURIComponent(params.body)}`;
-  return `mailto:${recipients}?${query}`;
+  const parts: string[] = [];
+  if (ccList) parts.push(`cc=${encodeURIComponent(ccList)}`);
+  parts.push(`subject=${encodeURIComponent(params.subject)}`);
+  parts.push(`body=${encodeURIComponent(params.body)}`);
+  return `mailto:${recipients}?${parts.join("&")}`;
 }

@@ -29,7 +29,7 @@ import type {
 } from "./types";
 import { seedDatabase } from "./seed";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const globalForDb = globalThis as unknown as {
   __waltzDb?: Database.Database;
@@ -157,6 +157,16 @@ function initSchema(db: Database.Database) {
   }
   db.exec(
     "CREATE INDEX IF NOT EXISTS idx_entities_deleted ON entities(deleted_at)"
+  );
+
+  const taskCols = db
+    .prepare("PRAGMA table_info(tasks)")
+    .all() as Array<{ name: string }>;
+  if (!taskCols.some((c) => c.name === "archived_at")) {
+    db.exec("ALTER TABLE tasks ADD COLUMN archived_at TEXT DEFAULT NULL");
+  }
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_tasks_archived ON tasks(archived_at)"
   );
 }
 
@@ -751,20 +761,50 @@ export function searchTasks(query: string, limit = 15): TaskItem[] {
     due_date: (r.due_date as string) || "",
     priority: ((r.priority as string) || "medium") as "low" | "medium" | "high",
     is_sample: Number(r.is_sample || 0),
+    archived_at: (r.archived_at as string) || null,
     created_at: r.created_at as string,
     updated_at: r.updated_at as string,
   }));
+}
+
+export const TASK_ARCHIVE_DAYS = 5;
+
+export function archiveOldDoneTasks(
+  db: Database.Database = getDb(),
+  maxAgeDays = TASK_ARCHIVE_DAYS
+): number {
+  const cutoff = new Date(
+    Date.now() - maxAgeDays * 24 * 60 * 60 * 1000
+  ).toISOString();
+  const now = new Date().toISOString();
+  const res = db
+    .prepare(
+      `UPDATE tasks
+       SET archived_at = ?
+       WHERE done = 1 AND archived_at IS NULL AND updated_at <= ?`
+    )
+    .run(now, cutoff);
+  return res.changes;
 }
 
 export function listTasks(filters?: {
   done?: boolean;
   project_id?: string;
   assignee?: string;
+  archived?: boolean;
+  includeArchived?: boolean;
 }): TaskItem[] {
   const db = getDb();
+  archiveOldDoneTasks(db);
+
   const clauses: string[] = ["(src.id IS NULL OR src.deleted_at IS NULL)"];
   const params: unknown[] = [];
 
+  if (filters?.archived === true) {
+    clauses.push("t.archived_at IS NOT NULL");
+  } else if (!filters?.includeArchived) {
+    clauses.push("t.archived_at IS NULL");
+  }
   if (filters?.done !== undefined) {
     clauses.push("t.done = ?");
     params.push(filters.done ? 1 : 0);
@@ -812,6 +852,7 @@ export function listTasks(filters?: {
     due_date: (r.due_date as string) || "",
     priority: ((r.priority as string) || "medium") as "low" | "medium" | "high",
     is_sample: Number(r.is_sample || 0),
+    archived_at: (r.archived_at as string) || null,
     created_at: r.created_at as string,
     updated_at: r.updated_at as string,
   }));
@@ -855,6 +896,7 @@ export function updateTask(
     assignee: string;
     due_date: string;
     priority: "low" | "medium" | "high";
+    archived_at: string | null;
   }>
 ): TaskItem | null {
   const db = getDb();
@@ -884,10 +926,16 @@ export function updateTask(
     patch.priority !== undefined
       ? patch.priority
       : (existing.priority as "low" | "medium" | "high");
+  const nextArchivedAt =
+    patch.archived_at !== undefined
+      ? patch.archived_at
+      : patch.done === false
+        ? null
+        : ((existing.archived_at as string) || null);
 
   db.prepare(
     `UPDATE tasks
-     SET title = ?, done = ?, project_id = ?, assignee = ?, due_date = ?, priority = ?, updated_at = ?
+     SET title = ?, done = ?, project_id = ?, assignee = ?, due_date = ?, priority = ?, archived_at = ?, updated_at = ?
      WHERE id = ?`
   ).run(
     nextTitle,
@@ -896,6 +944,7 @@ export function updateTask(
     nextAssignee,
     nextDueDate,
     nextPriority,
+    nextArchivedAt,
     now,
     id
   );
@@ -925,7 +974,7 @@ export function updateTask(
     }
   }
 
-  return listTasks().find((t) => t.id === id) || null;
+  return listTasks({ includeArchived: true }).find((t) => t.id === id) || null;
 }
 
 export function deleteTask(id: string): boolean {
@@ -1531,7 +1580,7 @@ export function exportAllJson(): {
 } {
   const db = getDb();
   const entities = listEntities();
-  const tasks = listTasks();
+  const tasks = listTasks({ includeArchived: true });
   const links = db
     .prepare(
       "SELECT source_id, target_id, target_title, context_snippet FROM links ORDER BY source_id ASC, target_id ASC"
@@ -1912,5 +1961,189 @@ export function importAllJson(
     entitiesImported,
     tasksImported: tasksInput.length,
     mode,
+  };
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export interface MergeStakeholdersResult {
+  target: Entity;
+  sourceTitle: string;
+  tasksReassigned: number;
+  entitiesUpdated: number;
+}
+
+/**
+ * Losslessly merge `sourceId` stakeholder into `targetId` stakeholder:
+ * - Preserves target metadata and fills missing fields from source
+ * - Appends source notes/body if non-empty and distinct
+ * - Reassigns tasks (assignee & source_entity_id), wiki-links, attendees, owners, and tags
+ * - Reindexes all affected entities and removes the source stakeholder
+ */
+export function mergeStakeholders(
+  sourceId: string,
+  targetId: string
+): MergeStakeholdersResult {
+  if (!sourceId || !targetId || sourceId === targetId) {
+    throw new Error("Select two different stakeholders to merge");
+  }
+
+  const db = getDb();
+  const source = getEntity(sourceId);
+  const target = getEntity(targetId);
+
+  if (!source || source.type !== "stakeholder") {
+    throw new Error("Source stakeholder not found");
+  }
+  if (!target || target.type !== "stakeholder") {
+    throw new Error("Target stakeholder not found");
+  }
+
+  const now = new Date().toISOString();
+  const sourceLower = source.title.trim().toLowerCase();
+  const targetLower = target.title.trim().toLowerCase();
+  const wikiLinkRe = new RegExp(
+    `\\[\\[${escapeRegExp(source.title.trim())}\\]\\]`,
+    "gi"
+  );
+
+  let tasksReassigned = 0;
+  let entitiesUpdated = 0;
+
+  const run = db.transaction(() => {
+    // 1. Merge metadata (target wins for populated fields; fill blanks from source)
+    const mergedMeta: EntityMeta = { ...source.meta };
+    for (const [k, v] of Object.entries(target.meta)) {
+      if (v !== undefined && v !== null && v !== "") {
+        (mergedMeta as Record<string, unknown>)[k] = v;
+      }
+    }
+
+    // 2. Merge body notes without losing content
+    let mergedBody = target.body;
+    const srcBodyTrimmed = source.body.trim();
+    const tgtBodyTrimmed = target.body.trim();
+    if (srcBodyTrimmed && srcBodyTrimmed !== tgtBodyTrimmed) {
+      mergedBody = tgtBodyTrimmed
+        ? `${target.body.trimEnd()}\n\n### Merged notes from ${source.title}\n${source.body}`
+        : source.body;
+    }
+
+    db.prepare(
+      "UPDATE entities SET body = ?, meta = ?, updated_at = ? WHERE id = ?"
+    ).run(mergedBody, JSON.stringify(mergedMeta), now, target.id);
+
+    // 3. Copy tags from source to target
+    db.prepare(
+      "INSERT OR IGNORE INTO tags (entity_id, tag) SELECT ?, tag FROM tags WHERE entity_id = ?"
+    ).run(target.id, source.id);
+
+    // 4. Reassign tasks where assignee matches source title or source_entity_id matches source.id
+    const assigneeRes = db
+      .prepare(
+        "UPDATE tasks SET assignee = ?, updated_at = ? WHERE LOWER(TRIM(assignee)) = ?"
+      )
+      .run(target.title, now, sourceLower);
+    tasksReassigned += assigneeRes.changes;
+
+    const srcTaskRes = db
+      .prepare(
+        "UPDATE tasks SET source_entity_id = ?, source_line_index = NULL, updated_at = ? WHERE source_entity_id = ?"
+      )
+      .run(target.id, now, source.id);
+    tasksReassigned += srcTaskRes.changes;
+
+    // 5. Update wiki-links, attendees, and owners in all other non-deleted entities
+    const otherRows = db
+      .prepare(
+        "SELECT id, body, meta FROM entities WHERE id != ? AND deleted_at IS NULL"
+      )
+      .all(source.id) as Array<{ id: string; body: string; meta: string }>;
+
+    const updateEntityStmt = db.prepare(
+      "UPDATE entities SET body = ?, meta = ?, updated_at = ? WHERE id = ?"
+    );
+
+    const toReindex = new Set<string>([target.id]);
+
+    for (const row of otherRows) {
+      let changed = false;
+      let nextBody = row.body;
+      if (wikiLinkRe.test(nextBody)) {
+        wikiLinkRe.lastIndex = 0;
+        nextBody = nextBody.replace(wikiLinkRe, `[[${target.title}]]`);
+        changed = true;
+      }
+
+      let metaObj: EntityMeta = {};
+      try {
+        metaObj = JSON.parse(row.meta || "{}");
+      } catch {
+        metaObj = {};
+      }
+
+      if (Array.isArray(metaObj.attendees) && metaObj.attendees.length > 0) {
+        const seen = new Set<string>();
+        const nextAttendees: string[] = [];
+        let attendeesChanged = false;
+        for (const rawAtt of metaObj.attendees) {
+          const att = rawAtt.trim();
+          const attLower = att.toLowerCase();
+          const mapped = attLower === sourceLower ? target.title : att;
+          if (attLower === sourceLower) attendeesChanged = true;
+          const mappedKey = mapped.toLowerCase();
+          if (mapped && !seen.has(mappedKey)) {
+            seen.add(mappedKey);
+            nextAttendees.push(mapped);
+          } else if (seen.has(mappedKey)) {
+            attendeesChanged = true;
+          }
+        }
+        if (attendeesChanged) {
+          metaObj.attendees = nextAttendees;
+          changed = true;
+        }
+      }
+
+      if (
+        typeof metaObj.owner === "string" &&
+        metaObj.owner.trim().toLowerCase() === sourceLower
+      ) {
+        metaObj.owner = target.title;
+        changed = true;
+      }
+
+      if (changed) {
+        updateEntityStmt.run(nextBody, JSON.stringify(metaObj), now, row.id);
+        toReindex.add(row.id);
+        if (row.id !== target.id) {
+          entitiesUpdated++;
+        }
+      }
+    }
+
+    // 6. Remove source stakeholder and its FTS entry (links/tags cascade)
+    db.prepare("DELETE FROM entities_fts WHERE entity_id = ?").run(source.id);
+    db.prepare("DELETE FROM entities WHERE id = ?").run(source.id);
+
+    // 7. Reindex target and all updated entities
+    for (const id of toReindex) {
+      reindexEntity(db, id);
+    }
+
+    // Ensure targetLower isn't flagged unused if needed
+    void targetLower;
+  });
+
+  run();
+
+  const updatedTarget = getEntity(target.id)!;
+  return {
+    target: updatedTarget,
+    sourceTitle: source.title,
+    tasksReassigned,
+    entitiesUpdated,
   };
 }

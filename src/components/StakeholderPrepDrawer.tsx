@@ -7,6 +7,7 @@ import { StatusBadge } from "./EntityBadge";
 import { cleanTaskTitle } from "@/lib/parser";
 import { formatStakeholderPrepMarkdown } from "@/lib/stakeholder-prep";
 import { buildTeamsChatUrl, resolveStakeholderTeamsInput } from "@/lib/teams";
+import { StakeholderEmailModal } from "./StakeholderEmailModal";
 import type { StakeholderPrepBrief } from "@/lib/types";
 import {
   AlertOctagon,
@@ -16,6 +17,7 @@ import {
   Copy,
   GitCommitHorizontal,
   Link2,
+  Mail,
   MessageSquare,
   Users,
   X,
@@ -29,30 +31,52 @@ export function StakeholderPrepDrawer() {
     triggerRefresh,
   } = useApp();
   const [brief, setBrief] = useState<StakeholderPrepBrief | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loadedForKey, setLoadedForKey] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string>("");
   const [copied, setCopied] = useState(false);
+  const [emailOpen, setEmailOpen] = useState(false);
+
+  const requestKey = prepStakeholderId
+    ? `${prepStakeholderId}:${refreshTick}`
+    : null;
+  const loading = Boolean(requestKey) && loadedForKey !== requestKey;
 
   useEffect(() => {
-    if (!prepStakeholderId) return;
+    if (!prepStakeholderId || !requestKey) return;
     let cancelled = false;
-    fetch(`/api/stakeholders/${prepStakeholderId}/prep`)
-      .then((r) => (r.ok ? r.json() : null))
+    fetch(`/api/stakeholders/${encodeURIComponent(prepStakeholderId)}/prep`)
+      .then(async (r) => {
+        if (!r.ok) {
+          const err = await r.json().catch(() => null);
+          throw new Error(
+            err?.error ||
+              (r.status === 404
+                ? "Stakeholder not found."
+                : `Failed to load 1:1 prep (${r.status}).`)
+          );
+        }
+        return r.json();
+      })
       .then((data) => {
         if (!cancelled) {
           setBrief(data?.brief || null);
-          setLoading(false);
+          setErrorMsg(data?.brief ? "" : "Stakeholder not found.");
+          setLoadedForKey(requestKey);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
           setBrief(null);
-          setLoading(false);
+          setErrorMsg(
+            err instanceof Error ? err.message : "Failed to load 1:1 prep."
+          );
+          setLoadedForKey(requestKey);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [prepStakeholderId, refreshTick]);
+  }, [prepStakeholderId, requestKey]);
 
   useEffect(() => {
     if (!prepStakeholderId) return;
@@ -127,6 +151,16 @@ export function StakeholderPrepDrawer() {
                 Teams
               </a>
             )}
+            {brief && (
+              <button
+                type="button"
+                onClick={() => setEmailOpen(true)}
+                className="inline-flex items-center gap-1 rounded-md border bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] transition-colors"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                Email
+              </button>
+            )}
             <button
               type="button"
               disabled={!brief}
@@ -161,8 +195,17 @@ export function StakeholderPrepDrawer() {
               Compiling 1:1 prep brief...
             </div>
           ) : !brief ? (
-            <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-              Stakeholder not found.
+            <div className="py-12 text-center space-y-2">
+              <p className="text-xs text-[var(--text-muted)]">
+                {errorMsg || "Stakeholder not found."}
+              </p>
+              <button
+                type="button"
+                onClick={triggerRefresh}
+                className="px-3 py-1 rounded-md border text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              >
+                Retry
+              </button>
             </div>
           ) : (
             <>
@@ -337,6 +380,14 @@ export function StakeholderPrepDrawer() {
           )}
         </div>
       </div>
+
+      {emailOpen && brief && (
+        <StakeholderEmailModal
+          stakeholderId={brief.stakeholder.id}
+          initialBrief={brief}
+          onClose={() => setEmailOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -8,10 +8,18 @@ export async function GET(req: NextRequest) {
   const doneParam = searchParams.get("done");
   const done =
     doneParam === "true" ? true : doneParam === "false" ? false : undefined;
+  const archived = searchParams.get("archived") === "true";
+  const includeArchived = searchParams.get("includeArchived") === "true";
   const project_id = searchParams.get("project_id") || undefined;
   const assignee = searchParams.get("assignee") || undefined;
 
-  const tasks = listTasks({ done, project_id, assignee });
+  const tasks = listTasks({
+    done,
+    project_id,
+    assignee,
+    archived,
+    includeArchived,
+  });
   return NextResponse.json({ tasks });
 }
 

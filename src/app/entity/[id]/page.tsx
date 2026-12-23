@@ -11,6 +11,7 @@ import { BacklinksPanel } from "@/components/BacklinksPanel";
 import { RelatedContextPanel } from "@/components/RelatedContextPanel";
 import { BriefingDrawer } from "@/components/BriefingDrawer";
 import { MeetingDetailView } from "@/components/MeetingDetailView";
+import { StakeholderEmailModal } from "@/components/StakeholderEmailModal";
 import type {
   Entity,
   EntityLink,
@@ -33,6 +34,7 @@ import {
   Edit3,
   Eye,
   FileText,
+  Mail,
   MessageSquare,
   Plus,
   Save,
@@ -73,6 +75,7 @@ export default function EntityDetailPage() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [allEntities, setAllEntities] = useState<Entity[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
@@ -87,6 +90,7 @@ export default function EntityDetailPage() {
   const [emailDraft, setEmailDraft] = useState("");
   const [activeSection, setActiveSection] = useState<ProjectSection>("overview");
   const [briefingOpen, setBriefingOpen] = useState(false);
+  const [stakeholderEmailOpen, setStakeholderEmailOpen] = useState(false);
   const [addingSlice, setAddingSlice] = useState(false);
   const [sliceTitle, setSliceTitle] = useState("");
   const [sliceSummary, setSliceSummary] = useState("");
@@ -96,6 +100,7 @@ export default function EntityDetailPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [detailRes, allRes] = await Promise.all([
         fetch(`/api/entities/${params.id}`),
@@ -115,6 +120,12 @@ export default function EntityDetailPage() {
         setMeta(d.entity.meta || {});
       } else {
         setEntity(null);
+        if (detailRes.status !== 404) {
+          const err = await detailRes.json().catch(() => null);
+          setLoadError(
+            err?.error || `Failed to load entity (HTTP ${detailRes.status}).`
+          );
+        }
       }
       if (allRes.ok) {
         const a = await allRes.json();
@@ -316,7 +327,9 @@ export default function EntityDetailPage() {
   if (!entity) {
     return (
       <div className="max-w-4xl mx-auto py-12 space-y-3">
-        <p className="text-sm text-[var(--text-muted)]">Entity not found.</p>
+        <p className="text-sm text-[var(--text-muted)]">
+          {loadError || "Entity not found."}
+        </p>
         <Link href="/" className="text-xs text-[var(--accent-text)] hover:underline">
           ← Back to Inbox
         </Link>
@@ -365,14 +378,24 @@ export default function EntityDetailPage() {
             </button>
           )}
           {entity.type === "stakeholder" && (
-            <button
-              type="button"
-              onClick={() => openStakeholderPrep(entity.id)}
-              className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-colors"
-            >
-              <ClipboardList className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-              1:1 Prep
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => openStakeholderPrep(entity.id)}
+                className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-colors"
+              >
+                <ClipboardList className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                1:1 Prep
+              </button>
+              <button
+                type="button"
+                onClick={() => setStakeholderEmailOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-colors"
+              >
+                <Mail className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                Email
+              </button>
+            </>
           )}
           {(entity.type === "meeting" || entity.type === "stakeholder") && (
             <button
@@ -1471,6 +1494,13 @@ export default function EntityDetailPage() {
         entityId={briefingOpen ? entity.id : null}
         onClose={() => setBriefingOpen(false)}
       />
+      {stakeholderEmailOpen && entity.type === "stakeholder" && (
+        <StakeholderEmailModal
+          stakeholderId={entity.id}
+          stakeholders={allEntities.filter((e) => e.type === "stakeholder")}
+          onClose={() => setStakeholderEmailOpen(false)}
+        />
+      )}
     </div>
   );
 }

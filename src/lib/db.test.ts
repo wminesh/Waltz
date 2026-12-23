@@ -15,6 +15,7 @@ import {
   deleteEntity,
   exportAllJson,
   getBacklinks,
+  getDb,
   getEntity,
   getEntityBriefing,
   getGraphData,
@@ -25,6 +26,7 @@ import {
   listEntities,
   listTasks,
   listTrashedEntities,
+  mergeStakeholders,
   previewJsonImport,
   purgeTrash,
   restoreEntity,
@@ -397,5 +399,82 @@ describe("Waltz SQLite Data Layer", () => {
     const md = formatStakeholderPrepMarkdown(brief);
     assert.ok(md.includes("# 1:1 Prep — Priya Nair"));
     assert.ok(md.includes("Waiting on staging cluster"));
+  });
+
+  it("merges two stakeholders without losing tasks, metadata, links, or attendees", () => {
+    const src = createEntity({
+      type: "stakeholder",
+      title: "Alex K.",
+      meta: { email: "alex@example.com", team: "Core" },
+      body: "Prefers async RFC reviews.\n#core",
+    });
+    const tgt = createEntity({
+      type: "stakeholder",
+      title: "Alex Kim",
+      meta: { role: "Staff Engineer" },
+      body: "Leads API gateway.",
+    });
+
+    const task = createTask({
+      title: "Review gateway rate limits",
+      assignee: "Alex K.",
+    });
+    const meeting = createEntity({
+      type: "meeting",
+      title: "Gateway Sync",
+      body: "Discussed rollout with [[Alex K.]].",
+      meta: { attendees: ["Alex K.", "Alex Kim"], owner: "Alex K." },
+    });
+
+    const res = mergeStakeholders(src.id, tgt.id);
+    assert.equal(res.target.id, tgt.id);
+    assert.equal(res.target.meta.role, "Staff Engineer");
+    assert.equal(res.target.meta.email, "alex@example.com");
+    assert.equal(res.target.meta.team, "Core");
+    assert.ok(res.target.body.includes("Leads API gateway."));
+    assert.ok(res.target.body.includes("Prefers async RFC reviews."));
+    assert.ok(res.target.tags?.includes("core"));
+    assert.equal(getEntity(src.id), null);
+
+    const updatedTask = listTasks().find((t) => t.id === task.id)!;
+    assert.equal(updatedTask.assignee, "Alex Kim");
+
+    const updatedMeeting = getEntity(meeting.id)!;
+    assert.ok(updatedMeeting.body.includes("[[Alex Kim]]"));
+    assert.deepEqual(updatedMeeting.meta.attendees, ["Alex Kim"]);
+    assert.equal(updatedMeeting.meta.owner, "Alex Kim");
+
+    const backlinks = getBacklinks(tgt.id);
+    assert.ok(backlinks.some((b) => b.source_id === meeting.id));
+  });
+
+  it("auto-archives done tasks older than 5 days", () => {
+    const oldDone = createTask({ title: "Old completed task" });
+    const recentDone = createTask({ title: "Recent completed task" });
+    updateTask(oldDone.id, { done: true });
+    updateTask(recentDone.id, { done: true });
+
+    const sixDaysAgo = new Date(
+      Date.now() - 6 * 24 * 60 * 60 * 1000
+    ).toISOString();
+    const twoDaysAgo = new Date(
+      Date.now() - 2 * 24 * 60 * 60 * 1000
+    ).toISOString();
+    const db = getDb();
+    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(
+      sixDaysAgo,
+      oldDone.id
+    );
+    db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(
+      twoDaysAgo,
+      recentDone.id
+    );
+
+    const activeTasks = listTasks();
+    assert.equal(activeTasks.some((t) => t.id === oldDone.id), false);
+    assert.equal(activeTasks.some((t) => t.id === recentDone.id), true);
+
+    const archivedTasks = listTasks({ archived: true });
+    assert.equal(archivedTasks.some((t) => t.id === oldDone.id), true);
   });
 });
