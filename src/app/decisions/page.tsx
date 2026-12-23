@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/components/ThemeProvider";
 import { StatusBadge } from "@/components/EntityBadge";
+import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
+import { matchesProjectFilter } from "@/lib/project-filter";
 import {
   buildTeamsChatUrl,
   findStakeholderByName,
@@ -28,6 +30,7 @@ export default function DecisionsPage() {
   const [projects, setProjects] = useState<Entity[]>([]);
   const [stakeholders, setStakeholders] = useState<Entity[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
+  const [projectFilter, setProjectFilter] = useState("");
   const [creating, setCreating] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -113,9 +116,13 @@ export default function DecisionsPage() {
     }
   };
 
-  const filtered = decisions.filter((d) =>
-    statusFilter ? d.status === statusFilter : true
-  );
+  const filtered = decisions.filter((d) => {
+    if (statusFilter && d.status !== statusFilter) return false;
+    if (!matchesProjectFilter(d.meta.projectId, projectFilter, projects)) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -257,22 +264,30 @@ export default function DecisionsPage() {
         </form>
       )}
 
-      {/* Status Filter */}
-      <div className="inline-flex rounded-md border bg-[var(--bg-inset)] p-0.5 flex-wrap">
-        {DECISION_STATUSES.map((s) => (
-          <button
-            key={s.label}
-            type="button"
-            onClick={() => setStatusFilter(s.value)}
-            className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-              statusFilter === s.value
-                ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            {s.label}
-          </button>
-        ))}
+      {/* Filters */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="inline-flex rounded-md border bg-[var(--bg-inset)] p-0.5 flex-wrap">
+          {DECISION_STATUSES.map((s) => (
+            <button
+              key={s.label}
+              type="button"
+              onClick={() => setStatusFilter(s.value)}
+              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
+                statusFilter === s.value
+                  ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
+        <ProjectFilterSelect
+          projects={projects}
+          value={projectFilter}
+          onChange={setProjectFilter}
+        />
       </div>
 
       {/* Decisions Table */}

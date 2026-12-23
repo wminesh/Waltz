@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/components/ThemeProvider";
 import { WikiEditor } from "@/components/WikiEditor";
+import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
+import { matchesProjectFilter } from "@/lib/project-filter";
 import type { Entity } from "@/lib/types";
 import { CalendarDays, ClipboardPaste, Plus } from "lucide-react";
 
@@ -13,6 +15,7 @@ export default function MeetingsPage() {
   const router = useRouter();
   const [meetings, setMeetings] = useState<Entity[]>([]);
   const [projects, setProjects] = useState<Entity[]>([]);
+  const [projectFilter, setProjectFilter] = useState("");
   const [creating, setCreating] = useState(false);
 
   const [title, setTitle] = useState("");
@@ -223,8 +226,20 @@ export default function MeetingsPage() {
         </form>
       )}
 
+      <div className="flex items-center justify-end">
+        <ProjectFilterSelect
+          projects={projects}
+          value={projectFilter}
+          onChange={setProjectFilter}
+        />
+      </div>
+
       <div className="space-y-2.5">
-        {meetings.map((m) => (
+        {meetings
+          .filter((m) =>
+            matchesProjectFilter(m.meta.projectId, projectFilter, projects)
+          )
+          .map((m) => (
           <Link
             key={m.id}
             href={`/entity/${m.id}`}

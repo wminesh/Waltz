@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/components/ThemeProvider";
 import { QuickCaptureComposer } from "@/components/QuickCaptureComposer";
+import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
 import { WikiEditor } from "@/components/WikiEditor";
+import { matchesProjectFilter } from "@/lib/project-filter";
 import { MarkdownView } from "@/components/MarkdownView";
 import { EntityTypeBadge, StatusBadge } from "@/components/EntityBadge";
 import type { Entity, EntityType, TaskItem } from "@/lib/types";
@@ -47,6 +49,7 @@ export default function InboxPage() {
   const [allEntities, setAllEntities] = useState<Entity[]>([]);
   const [openTasks, setOpenTasks] = useState<TaskItem[]>([]);
   const [scope, setScope] = useState<"mine" | "all">("mine");
+  const [projectFilter, setProjectFilter] = useState("");
   const [tab, setTab] = useState<FilterTab>("unprocessed");
   const [tagFilter, setTagFilter] = useState<string>("");
   const [snoozedNudges, setSnoozedNudges] = useState<Record<string, number>>(
@@ -132,9 +135,10 @@ export default function InboxPage() {
         (e) =>
           e.type === "decision" &&
           (e.status === "proposed" || e.status === "revisited" || !e.status) &&
-          (scope === "all" || isEntityRelatedToUser(e, myProjectIds))
+          (scope === "all" || isEntityRelatedToUser(e, myProjectIds)) &&
+          matchesProjectFilter(e.meta.projectId, projectFilter, projects)
       ),
-    [allEntities, scope, myProjectIds]
+    [allEntities, scope, myProjectIds, projectFilter, projects]
   );
 
   const blockedProjects = useMemo(
@@ -142,9 +146,10 @@ export default function InboxPage() {
       projects.filter(
         (p) =>
           p.status === "blocked" &&
-          (scope === "all" || isEntityRelatedToUser(p, myProjectIds))
+          (scope === "all" || isEntityRelatedToUser(p, myProjectIds)) &&
+          (!projectFilter || matchesProjectFilter(p.id, projectFilter, projects))
       ),
-    [projects, scope, myProjectIds]
+    [projects, scope, myProjectIds, projectFilter]
   );
 
   const meetingBlockers = useMemo(() => {
@@ -152,6 +157,9 @@ export default function InboxPage() {
     for (const e of allEntities) {
       if (e.type === "meeting" && e.meta.blockers?.length) {
         if (scope === "mine" && !isEntityRelatedToUser(e, myProjectIds)) {
+          continue;
+        }
+        if (!matchesProjectFilter(e.meta.projectId, projectFilter, projects)) {
           continue;
         }
         for (const b of e.meta.blockers) {
@@ -166,7 +174,7 @@ export default function InboxPage() {
       }
     }
     return items;
-  }, [allEntities, scope, myProjectIds]);
+  }, [allEntities, scope, myProjectIds, projectFilter, projects]);
 
   const plannedAndNowProjects = useMemo(
     () =>
@@ -175,17 +183,19 @@ export default function InboxPage() {
           (p.horizon === "now" ||
             p.status === "in_progress" ||
             p.status === "planned") &&
-          (scope === "all" || isEntityRelatedToUser(p, myProjectIds))
+          (scope === "all" || isEntityRelatedToUser(p, myProjectIds)) &&
+          (!projectFilter || matchesProjectFilter(p.id, projectFilter, projects))
       ),
-    [projects, scope, myProjectIds]
+    [projects, scope, myProjectIds, projectFilter]
   );
 
   const sortedOpenTasks = useMemo(() => {
     const prioRank: Record<string, number> = { high: 0, medium: 1, low: 2 };
-    const scoped =
-      scope === "all"
-        ? openTasks
-        : openTasks.filter((t) => isTaskOnMyPlate(t, myEntityIds));
+    const scoped = openTasks.filter(
+      (t) =>
+        (scope === "all" || isTaskOnMyPlate(t, myEntityIds)) &&
+        matchesProjectFilter(t.project_id, projectFilter, projects)
+    );
     return [...scoped].sort((a, b) => {
       if (a.due_date && b.due_date && a.due_date !== b.due_date) {
         return a.due_date.localeCompare(b.due_date);
@@ -457,7 +467,13 @@ export default function InboxPage() {
           </p>
         </div>
 
-        <div className="inline-flex rounded-md border bg-[var(--bg-inset)] p-0.5">
+        <div className="flex items-center gap-2 flex-wrap">
+          <ProjectFilterSelect
+            projects={projects}
+            value={projectFilter}
+            onChange={setProjectFilter}
+          />
+          <div className="inline-flex rounded-md border bg-[var(--bg-inset)] p-0.5">
           <button
             type="button"
             onClick={() => setScope("mine")}
@@ -480,6 +496,7 @@ export default function InboxPage() {
           >
             All Workspace
           </button>
+          </div>
         </div>
       </div>
 

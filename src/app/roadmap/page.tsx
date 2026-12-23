@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useApp } from "@/components/ThemeProvider";
 import { StatusBadge } from "@/components/EntityBadge";
+import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
+import { matchesProjectFilter } from "@/lib/project-filter";
 import { buildRoadmapQuarters, normalizeQuarter } from "@/lib/quarters";
 import type { Entity, ProjectHorizon, TaskItem } from "@/lib/types";
 import { AlertOctagon, Map as MapIcon } from "lucide-react";
@@ -20,6 +22,7 @@ export default function RoadmapPage() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("");
+  const [projectFilter, setProjectFilter] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -54,9 +57,13 @@ export default function RoadmapPage() {
     triggerRefresh();
   };
 
-  const filtered = projects.filter((p) =>
-    statusFilter ? p.status === statusFilter : true
-  );
+  const filtered = projects.filter((p) => {
+    if (statusFilter && p.status !== statusFilter) return false;
+    if (projectFilter && !matchesProjectFilter(p.id, projectFilter, projects)) {
+      return false;
+    }
+    return true;
+  });
   const quarters = buildRoadmapQuarters(projects);
 
   const taskStatsByProject = new Map<
@@ -87,18 +94,26 @@ export default function RoadmapPage() {
           </p>
         </div>
 
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs"
-        >
-          <option value="">All Statuses</option>
-          <option value="idea">Idea</option>
-          <option value="planned">Planned</option>
-          <option value="in_progress">In Progress</option>
-          <option value="blocked">Blocked</option>
-          <option value="shipped">Shipped</option>
-        </select>
+        <div className="flex items-center gap-2 flex-wrap">
+          <ProjectFilterSelect
+            projects={projects}
+            value={projectFilter}
+            onChange={setProjectFilter}
+            includeNoProject={false}
+          />
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs"
+          >
+            <option value="">All Statuses</option>
+            <option value="idea">Idea</option>
+            <option value="planned">Planned</option>
+            <option value="in_progress">In Progress</option>
+            <option value="blocked">Blocked</option>
+            <option value="shipped">Shipped</option>
+          </select>
+        </div>
       </div>
 
       {/* 2D Matrix */}

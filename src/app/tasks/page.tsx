@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useApp } from "@/components/ThemeProvider";
+import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
 import { cleanTaskTitle } from "@/lib/parser";
+import { matchesProjectFilter } from "@/lib/project-filter";
 import { isTaskOnMyPlate } from "@/lib/user";
 import {
   buildTeamsChatUrl,
@@ -234,13 +236,17 @@ export default function TasksPage() {
 
   const baseProjectFiltered = tasks.filter((t) => {
     if (t.archived_at) return false;
-    if (projectFilter && t.project_id !== projectFilter) return false;
+    if (!matchesProjectFilter(t.project_id, projectFilter, projects)) {
+      return false;
+    }
     return true;
   });
 
   const archivedTasks = tasks.filter((t) => {
     if (!t.archived_at) return false;
-    if (projectFilter && t.project_id !== projectFilter) return false;
+    if (!matchesProjectFilter(t.project_id, projectFilter, projects)) {
+      return false;
+    }
     if (ownershipFilter === "mine") return isOnMyPlate(t);
     if (ownershipFilter === "others") return !isOnMyPlate(t);
     return true;
@@ -438,18 +444,11 @@ export default function TasksPage() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <select
+          <ProjectFilterSelect
+            projects={projects}
             value={projectFilter}
-            onChange={(e) => setProjectFilter(e.target.value)}
-            className="rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs"
-          >
-            <option value="">All Projects</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title}
-              </option>
-            ))}
-          </select>
+            onChange={setProjectFilter}
+          />
         </div>
       </div>
 
