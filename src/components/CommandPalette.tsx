@@ -1,0 +1,291 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useApp } from "./ThemeProvider";
+import { EntityTypeBadge } from "./EntityBadge";
+import type { EntityType, SearchResult } from "@/lib/types";
+import {
+  ClipboardPaste,
+  Download,
+  FileJson,
+  FilePlus2,
+  FolderPlus,
+  GitCommitHorizontal,
+  Search,
+  Upload,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+
+export function CommandPalette() {
+  const {
+    cmdOpen,
+    setCmdOpen,
+    setQuickCaptureOpen,
+    setImportMeetingOpen,
+    setImportJsonOpen,
+    triggerRefresh,
+  } = useApp();
+  const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const [typeFilter, setTypeFilter] = useState<EntityType | "">("");
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!cmdOpen) {
+      setQuery("");
+      setTypeFilter("");
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (query.trim()) params.set("q", query.trim());
+        if (typeFilter) params.set("type", typeFilter);
+        const res = await fetch(`/api/search?${params.toString()}`);
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          setResults(data.results || []);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }, 100);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [cmdOpen, query, typeFilter]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && cmdOpen) {
+        setCmdOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cmdOpen, setCmdOpen]);
+
+  if (!cmdOpen) return null;
+
+  const createQuickEntity = async (type: EntityType, defaultTitle: string) => {
+    const res = await fetch("/api/entities", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type, title: defaultTitle, body: "" }),
+    });
+    if (res.ok) {
+      const { entity } = await res.json();
+      triggerRefresh();
+      setCmdOpen(false);
+      router.push(`/entity/${entity.id}`);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 backdrop-blur-xs pt-[12vh] px-4"
+      onClick={() => setCmdOpen(false)}
+    >
+      <div
+        className="w-full max-w-2xl rounded-xl border bg-[var(--bg-elevated)] shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-2.5 border-b px-4 py-3">
+          <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search projects, meetings, decisions, stakeholders, #tags..."
+            className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => setCmdOpen(false)}
+            className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Type Filter Chips */}
+        <div className="flex items-center gap-1.5 px-4 py-2 border-b bg-[var(--bg-sidebar)] overflow-x-auto">
+          {(
+            [
+              ["", "All"],
+              ["project", "Projects"],
+              ["meeting", "Meetings"],
+              ["decision", "Decisions"],
+              ["stakeholder", "Stakeholders"],
+              ["capture", "Captures"],
+              ["note", "Notes"],
+            ] as Array<[EntityType | "", string]>
+          ).map(([val, label]) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => setTypeFilter(val)}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                typeFilter === val
+                  ? "bg-indigo-500 text-white"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="max-h-[55vh] overflow-y-auto divide-y">
+          {/* Quick Actions */}
+          {!query.trim() && (
+            <div className="p-2">
+              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Quick Actions
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCmdOpen(false);
+                    setQuickCaptureOpen(true);
+                  }}
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)] text-left"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  Quick Capture
+                </button>
+                <button
+                  type="button"
+                  onClick={() => createQuickEntity("project", "New Project")}
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)] text-left"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  New Project
+                </button>
+                <button
+                  type="button"
+                  onClick={() => createQuickEntity("meeting", "New Meeting")}
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)] text-left"
+                >
+                  <Users className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  New Meeting
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCmdOpen(false);
+                    router.push("/decisions?new=1");
+                  }}
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)] text-left"
+                >
+                  <GitCommitHorizontal className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  New Decision
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    createQuickEntity("stakeholder", "New Stakeholder")
+                  }
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)] text-left"
+                >
+                  <UserPlus className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                  New Stakeholder
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCmdOpen(false);
+                    setImportMeetingOpen(true);
+                  }}
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)] text-left"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  Import Meeting Report
+                </button>
+                <a
+                  href="/api/export/json"
+                  download
+                  onClick={() => setCmdOpen(false)}
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)] text-left"
+                >
+                  <FileJson className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                  Export JSON
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCmdOpen(false);
+                    setImportJsonOpen(true);
+                  }}
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)] text-left"
+                >
+                  <Upload className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                  Import JSON
+                </button>
+                <a
+                  href="/api/export"
+                  download
+                  onClick={() => setCmdOpen(false)}
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)] text-left"
+                >
+                  <Download className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                  Export Markdown
+                </a>
+              </div>
+            </div>
+          )}
+
+          {/* Search Results */}
+          <div className="p-2">
+            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              {loading
+                ? "Searching..."
+                : query.trim()
+                  ? `Results (${results.length})`
+                  : "Recent Items"}
+            </div>
+            {results.length === 0 && !loading ? (
+              <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
+                No matching items found.
+              </div>
+            ) : (
+              <div className="space-y-1 mt-1">
+                {results.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => {
+                      setCmdOpen(false);
+                      router.push(`/entity/${r.id}`);
+                    }}
+                    className="w-full flex flex-col gap-1 rounded-lg px-3 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-[var(--text-primary)] truncate">
+                        {r.title}
+                      </span>
+                      <EntityTypeBadge type={r.type} />
+                    </div>
+                    {r.snippet && (
+                      <p className="text-xs text-[var(--text-muted)] line-clamp-1">
+                        {r.snippet}
+                      </p>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

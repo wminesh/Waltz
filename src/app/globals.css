@@ -1,26 +1,161 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Waltz Design System — Swiss Instrument
+ * Restrained studio neutrals, crisp 1px structural hairlines,
+ * tabular numerals, and a single disciplined signal accent.
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+
+  /* Surface hierarchy */
+  --bg-app: #f7f7f5;
+  --bg-sidebar: #efefec;
+  --bg-card: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-hover: #eaeae6;
+  --bg-inset: #f2f2ef;
+
+  /* Structural borders */
+  --border: #e1e1dc;
+  --border-strong: #c9c9c2;
+  --grid-dot: rgba(17, 17, 16, 0.08);
+
+  /* Typography */
+  --text-primary: #111110;
+  --text-secondary: #52524e;
+  --text-muted: #6b6b65;
+
+  /* Signal Accent — Swiss Vermilion */
+  --accent: #d9381e;
+  --accent-hover: #b82d16;
+  --accent-text: #c23018;
+  --accent-soft: rgba(217, 56, 30, 0.08);
+  --accent-border: rgba(217, 56, 30, 0.28);
+  --accent-fg: #ffffff;
+
+  /* Semantic status tokens */
+  --status-success: #15803d;
+  --status-success-soft: rgba(21, 128, 61, 0.09);
+  --status-warning: #b45309;
+  --status-warning-soft: rgba(180, 83, 9, 0.09);
+  --status-danger: #be123c;
+  --status-danger-soft: rgba(190, 18, 60, 0.09);
+  --status-info: #0369a1;
+  --status-info-soft: rgba(3, 105, 161, 0.09);
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(17, 17, 16, 0.04);
+  --shadow-popover: 0 10px 30px -8px rgba(17, 17, 16, 0.14), 0 2px 6px -1px rgba(17, 17, 16, 0.06);
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Surface hierarchy */
+  --bg-app: #0a0a0b;
+  --bg-sidebar: #111113;
+  --bg-card: #141417;
+  --bg-elevated: #1b1b1f;
+  --bg-hover: #212127;
+  --bg-inset: #0f0f12;
+
+  /* Structural borders */
+  --border: #25252b;
+  --border-strong: #36363f;
+  --grid-dot: rgba(244, 244, 242, 0.07);
+
+  /* Typography */
+  --text-primary: #f4f4f2;
+  --text-secondary: #a6a6a0;
+  --text-muted: #8c8c85;
+
+  /* Signal Accent — Swiss Vermilion */
+  --accent: #d9381e;
+  --accent-hover: #eb472c;
+  --accent-text: #ff6b4a;
+  --accent-soft: rgba(240, 78, 48, 0.13);
+  --accent-border: rgba(240, 78, 48, 0.32);
+  --accent-fg: #ffffff;
+
+  /* Semantic status tokens */
+  --status-success: #34d399;
+  --status-success-soft: rgba(52, 211, 153, 0.12);
+  --status-warning: #fbbf24;
+  --status-warning-soft: rgba(251, 191, 36, 0.12);
+  --status-danger: #fb7185;
+  --status-danger-soft: rgba(251, 113, 133, 0.12);
+  --status-info: #38bdf8;
+  --status-info-soft: rgba(56, 189, 248, 0.12);
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-popover: 0 14px 36px -8px rgba(0, 0, 0, 0.55), 0 2px 8px -1px rgba(0, 0, 0, 0.35);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-sans: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  border-color: var(--border);
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+input,
+textarea,
+select {
+  caret-color: var(--accent-text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.bg-drafting-grid {
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Subtle Swiss scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
