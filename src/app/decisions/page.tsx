@@ -47,28 +47,35 @@ export default function DecisionsPage() {
   const [teamsLink, setTeamsLink] = useState("");
   const [formError, setFormError] = useState("");
 
-  const load = useCallback(async () => {
-    const [dRes, pRes, sRes] = await Promise.all([
-      fetch("/api/entities?type=decision"),
-      fetch("/api/entities?type=project"),
-      fetch("/api/entities?type=stakeholder"),
-    ]);
-    if (dRes.ok) {
-      const d = await dRes.json();
-      setDecisions(d.entities || []);
-    }
-    if (pRes.ok) {
-      const p = await pRes.json();
-      setProjects(p.entities || []);
-    }
-    if (sRes.ok) {
-      const s = await sRes.json();
-      setStakeholders(s.entities || []);
+  const load = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const [dRes, pRes, sRes] = await Promise.all([
+        fetch("/api/entities?type=decision", { signal }),
+        fetch("/api/entities?type=project", { signal }),
+        fetch("/api/entities?type=stakeholder", { signal }),
+      ]);
+      if (signal?.aborted) return;
+      if (dRes.ok) {
+        const d = await dRes.json();
+        setDecisions(d.entities || []);
+      }
+      if (pRes.ok) {
+        const p = await pRes.json();
+        setProjects(p.entities || []);
+      }
+      if (sRes.ok) {
+        const s = await sRes.json();
+        setStakeholders(s.entities || []);
+      }
+    } catch {
+      // Ignore aborted or transient network errors
     }
   }, []);
 
   useEffect(() => {
-    load();
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
   }, [load, refreshTick]);
 
   const projectMap = new Map(projects.map((p) => [p.id, p.title]));

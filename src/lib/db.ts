@@ -2176,3 +2176,154 @@ export function mergeStakeholders(
     entitiesUpdated,
   };
 }
+
+export function mergeProjects(
+  sourceId: string,
+  targetId: string
+): {
+  target: Entity;
+  sourceTitle: string;
+  tasksReassigned: number;
+  entitiesUpdated: number;
+} {
+  if (!sourceId || !targetId || sourceId === targetId) {
+    throw new Error("Select two different projects to merge");
+  }
+
+  const db = getDb();
+  const source = getEntity(sourceId);
+  const target = getEntity(targetId);
+
+  if (!source || source.type !== "project") {
+    throw new Error("Source project not found");
+  }
+  if (!target || target.type !== "project") {
+    throw new Error("Target project not found");
+  }
+
+  const now = new Date().toISOString();
+  const wikiLinkRe = new RegExp(
+    `\\[\\[${escapeRegExp(source.title.trim())}\\]\\]`,
+    "gi"
+  );
+
+  let tasksReassigned = 0;
+  let entitiesUpdated = 0;
+
+  const run = db.transaction(() => {
+    // 1. Merge metadata (target wins for populated fields; fill blanks from source)
+    const mergedMeta: EntityMeta = { ...source.meta };
+    for (const [k, v] of Object.entries(target.meta)) {
+      if (v !== undefined && v !== null && v !== "") {
+        (mergedMeta as Record<string, unknown>)[k] = v;
+      }
+    }
+    if (
+      mergedMeta.parentProjectId === target.id ||
+      mergedMeta.parentProjectId === source.id
+    ) {
+      delete mergedMeta.parentProjectId;
+    }
+
+    // 2. Merge body notes
+    let mergedBody = target.body;
+    const srcBodyTrimmed = source.body.trim();
+    const tgtBodyTrimmed = target.body.trim();
+    if (srcBodyTrimmed && srcBodyTrimmed !== tgtBodyTrimmed) {
+      mergedBody = tgtBodyTrimmed
+        ? `${target.body.trimEnd()}\n\n### Merged notes from ${source.title}\n${source.body}`
+        : source.body;
+    }
+
+    db.prepare(
+      "UPDATE entities SET body = ?, meta = ?, updated_at = ? WHERE id = ?"
+    ).run(mergedBody, JSON.stringify(mergedMeta), now, target.id);
+
+    // 3. Copy tags from source to target
+    db.prepare(
+      "INSERT OR IGNORE INTO tags (entity_id, tag) SELECT ?, tag FROM tags WHERE entity_id = ?"
+    ).run(target.id, source.id);
+
+    // 4. Reassign tasks linked via project_id or source_entity_id
+    const projTaskRes = db
+      .prepare(
+        "UPDATE tasks SET project_id = ?, updated_at = ? WHERE project_id = ?"
+      )
+      .run(target.id, now, source.id);
+    tasksReassigned += projTaskRes.changes;
+
+    const srcTaskRes = db
+      .prepare(
+        "UPDATE tasks SET source_entity_id = ?, source_line_index = NULL, updated_at = ? WHERE source_entity_id = ?"
+      )
+      .run(target.id, now, source.id);
+    tasksReassigned += srcTaskRes.changes;
+
+    // 5. Reassign projectId, parentProjectId, and [[wiki-links]] across all other entities
+    const otherRows = db
+      .prepare(
+        "SELECT id, body, meta FROM entities WHERE id != ? AND deleted_at IS NULL"
+      )
+      .all(source.id) as Array<{ id: string; body: string; meta: string }>;
+
+    const updateEntityStmt = db.prepare(
+      "UPDATE entities SET body = ?, meta = ?, updated_at = ? WHERE id = ?"
+    );
+
+    const toReindex = new Set<string>([target.id]);
+
+    for (const row of otherRows) {
+      let changed = false;
+      let nextBody = row.body;
+      if (wikiLinkRe.test(nextBody)) {
+        wikiLinkRe.lastIndex = 0;
+        nextBody = nextBody.replace(wikiLinkRe, `[[${target.title}]]`);
+        changed = true;
+      }
+
+      let metaObj: EntityMeta = {};
+      try {
+        metaObj = JSON.parse(row.meta || "{}");
+      } catch {
+        metaObj = {};
+      }
+
+      if (metaObj.projectId === source.id) {
+        metaObj.projectId = target.id;
+        changed = true;
+      }
+
+      if (metaObj.parentProjectId === source.id) {
+        metaObj.parentProjectId = target.id;
+        changed = true;
+      }
+
+      if (changed) {
+        updateEntityStmt.run(nextBody, JSON.stringify(metaObj), now, row.id);
+        toReindex.add(row.id);
+        if (row.id !== target.id) {
+          entitiesUpdated++;
+        }
+      }
+    }
+
+    // 6. Remove source project and its FTS entry
+    db.prepare("DELETE FROM entities_fts WHERE entity_id = ?").run(source.id);
+    db.prepare("DELETE FROM entities WHERE id = ?").run(source.id);
+
+    // 7. Reindex target and all updated entities
+    for (const id of toReindex) {
+      reindexEntity(db, id);
+    }
+  });
+
+  run();
+
+  const updatedTarget = getEntity(target.id)!;
+  return {
+    target: updatedTarget,
+    sourceTitle: source.title,
+    tasksReassigned,
+    entitiesUpdated,
+  };
+}

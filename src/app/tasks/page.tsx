@@ -87,23 +87,28 @@ export default function TasksPage() {
   // Task detail / edit modal
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
 
-  const load = useCallback(async () => {
-    const [tRes, pRes, sRes] = await Promise.all([
-      fetch("/api/tasks?includeArchived=true"),
-      fetch("/api/entities?type=project"),
-      fetch("/api/entities?type=stakeholder"),
-    ]);
-    if (tRes.ok) {
-      const d = await tRes.json();
-      setTasks(d.tasks || []);
-    }
-    if (pRes.ok) {
-      const d = await pRes.json();
-      setProjects(d.entities || []);
-    }
-    if (sRes.ok) {
-      const d = await sRes.json();
-      setStakeholders(d.entities || []);
+  const load = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const [tRes, pRes, sRes] = await Promise.all([
+        fetch("/api/tasks?includeArchived=true", { signal }),
+        fetch("/api/entities?type=project", { signal }),
+        fetch("/api/entities?type=stakeholder", { signal }),
+      ]);
+      if (signal?.aborted) return;
+      if (tRes.ok) {
+        const d = await tRes.json();
+        setTasks(d.tasks || []);
+      }
+      if (pRes.ok) {
+        const d = await pRes.json();
+        setProjects(d.entities || []);
+      }
+      if (sRes.ok) {
+        const d = await sRes.json();
+        setStakeholders(d.entities || []);
+      }
+    } catch {
+      // Ignore aborted or transient network errors
     }
   }, []);
 
@@ -119,7 +124,9 @@ export default function TasksPage() {
   };
 
   useEffect(() => {
-    load();
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
   }, [load, refreshTick]);
 
   const handleCreate = async (e: React.FormEvent) => {

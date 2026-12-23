@@ -27,6 +27,7 @@ import {
   listEntities,
   listTasks,
   listTrashedEntities,
+  mergeProjects,
   mergeStakeholders,
   previewJsonImport,
   purgeTrash,
@@ -501,5 +502,51 @@ describe("Waltz SQLite Data Layer", () => {
     const updatedMeeting = getEntity(meeting.id)!;
     assert.equal(updatedMeeting.body.includes("Delete this task"), false);
     assert.equal(updatedMeeting.body.includes("Keep this task"), true);
+  });
+
+  it("merges two projects without losing tasks, decisions, slices, or links", () => {
+    const srcProj = createEntity({
+      type: "project",
+      title: "Duplicate Onboarding",
+      body: "Extra project notes.",
+      status: "planned",
+    });
+    const tgtProj = createEntity({
+      type: "project",
+      title: "Main Onboarding",
+      body: "Primary project notes.",
+      status: "in_progress",
+    });
+    const task = createTask({
+      title: "Ship duplicate project task",
+      project_id: srcProj.id,
+    });
+    const decision = createEntity({
+      type: "decision",
+      title: "Onboarding Decision",
+      status: "accepted",
+      meta: { projectId: srcProj.id },
+    });
+    const slice = createEntity({
+      type: "project",
+      title: "Onboarding Slice 1",
+      meta: { parentProjectId: srcProj.id },
+    });
+    const note = createEntity({
+      type: "note",
+      title: "Note referencing duplicate",
+      body: "See [[Duplicate Onboarding]] for context.",
+    });
+
+    const res = mergeProjects(srcProj.id, tgtProj.id);
+    assert.equal(res.target.id, tgtProj.id);
+    assert.equal(getEntity(srcProj.id), null);
+    assert.ok(res.target.body.includes("Extra project notes."));
+
+    const updatedTask = listTasks().find((t) => t.id === task.id)!;
+    assert.equal(updatedTask.project_id, tgtProj.id);
+    assert.equal(getEntity(decision.id)!.meta.projectId, tgtProj.id);
+    assert.equal(getEntity(slice.id)!.meta.parentProjectId, tgtProj.id);
+    assert.ok(getEntity(note.id)!.body.includes("[[Main Onboarding]]"));
   });
 });

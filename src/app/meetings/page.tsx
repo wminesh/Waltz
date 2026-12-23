@@ -27,23 +27,30 @@ export default function MeetingsPage() {
   const [blockersText, setBlockersText] = useState("");
   const [body, setBody] = useState("- [ ] ");
 
-  const load = useCallback(async () => {
-    const [mRes, pRes] = await Promise.all([
-      fetch("/api/entities?type=meeting"),
-      fetch("/api/entities?type=project"),
-    ]);
-    if (mRes.ok) {
-      const d = await mRes.json();
-      setMeetings(d.entities || []);
-    }
-    if (pRes.ok) {
-      const d = await pRes.json();
-      setProjects(d.entities || []);
+  const load = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const [mRes, pRes] = await Promise.all([
+        fetch("/api/entities?type=meeting", { signal }),
+        fetch("/api/entities?type=project", { signal }),
+      ]);
+      if (signal?.aborted) return;
+      if (mRes.ok) {
+        const d = await mRes.json();
+        setMeetings(d.entities || []);
+      }
+      if (pRes.ok) {
+        const d = await pRes.json();
+        setProjects(d.entities || []);
+      }
+    } catch {
+      // Ignore aborted or transient network errors
     }
   }, []);
 
   useEffect(() => {
-    load();
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
   }, [load, refreshTick]);
 
   const handleCreate = async (e: React.FormEvent) => {

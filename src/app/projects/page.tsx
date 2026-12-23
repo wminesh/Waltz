@@ -1,12 +1,17 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/components/ThemeProvider";
 import { StatusBadge } from "@/components/EntityBadge";
 import type { Entity, ProjectHorizon, ProjectStatus } from "@/lib/types";
-import { FolderKanban, Plus } from "lucide-react";
+import {
+  ArrowLeftRight,
+  FolderKanban,
+  GitMerge,
+  Plus,
+} from "lucide-react";
 
 const STATUSES: Array<{ value: ProjectStatus | ""; label: string }> = [
   { value: "", label: "All" },
@@ -23,23 +28,30 @@ export default function ProjectsPage() {
   const [projects, setProjects] = useState<Entity[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [creating, setCreating] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const [mergeSourceId, setMergeSourceId] = useState("");
+  const [mergeTargetId, setMergeTargetId] = useState("");
+  const [mergeBusy, setMergeBusy] = useState(false);
+  const [mergeError, setMergeError] = useState("");
+  const [mergeSuccess, setMergeSuccess] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newHorizon, setNewHorizon] = useState<ProjectHorizon>("now");
   const [newQuarter, setNewQuarter] = useState("Q1 2027");
   const [newSummary, setNewSummary] = useState("");
   const [newParentId, setNewParentId] = useState("");
 
-  const load = useCallback(async () => {
-    const res = await fetch("/api/entities?type=project");
-    if (res.ok) {
-      const d = await res.json();
-      setProjects(d.entities || []);
-    }
-  }, []);
-
   useEffect(() => {
-    load();
-  }, [load, refreshTick]);
+    const controller = new AbortController();
+    fetch("/api/entities?type=project", { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (!controller.signal.aborted && d) {
+          setProjects(d.entities || []);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [refreshTick]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,6 +83,43 @@ export default function ProjectsPage() {
     }
   };
 
+  const handleMerge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMergeError("");
+    setMergeSuccess("");
+    if (!mergeSourceId || !mergeTargetId || mergeSourceId === mergeTargetId) {
+      setMergeError("Select two different projects to merge.");
+      return;
+    }
+    setMergeBusy(true);
+    try {
+      const res = await fetch("/api/projects/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceId: mergeSourceId,
+          targetId: mergeTargetId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMergeError(data?.error || "Failed to merge projects.");
+        return;
+      }
+      const r = data.result;
+      setMergeSuccess(
+        `Merged "${r.sourceTitle}" into "${r.target.title}" (${r.tasksReassigned} tasks, ${r.entitiesUpdated} linked records updated).`
+      );
+      setMergeSourceId("");
+      setMergeTargetId("");
+      triggerRefresh();
+    } catch {
+      setMergeError("Failed to merge projects.");
+    } finally {
+      setMergeBusy(false);
+    }
+  };
+
   const filtered = projects.filter((p) =>
     statusFilter ? p.status === statusFilter : true
   );
@@ -92,15 +141,118 @@ export default function ProjectsPage() {
             Track initiatives, briefs, linked meetings, decisions, and action items.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setCreating((c) => !c)}
-          className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] shadow-[var(--shadow-sm)] transition-colors"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          New Project
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setMerging((m) => !m);
+              setMergeError("");
+              setMergeSuccess("");
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-[var(--shadow-sm)] transition-colors"
+          >
+            <GitMerge className="w-3.5 h-3.5" />
+            Merge
+          </button>
+          <button
+            type="button"
+            onClick={() => setCreating((c) => !c)}
+            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] shadow-[var(--shadow-sm)] transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            New Project
+          </button>
+        </div>
       </div>
+
+      {merging && (
+        <form
+          onSubmit={handleMerge}
+          className="rounded-lg border bg-[var(--bg-card)] shadow-[var(--shadow-sm)] overflow-hidden"
+        >
+          <div className="border-b bg-[var(--bg-inset)] px-4 py-2 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            Merge Duplicate Projects
+          </div>
+          <div className="p-4 space-y-3">
+            <p className="text-xs text-[var(--text-muted)]">
+              Moves all tasks, decisions, meetings, thin slices, wiki-links, and
+              notes from the duplicate project into the kept project, then
+              deletes the duplicate.
+            </p>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <select
+                required
+                value={mergeSourceId}
+                onChange={(e) => setMergeSourceId(e.target.value)}
+                className="flex-1 rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
+              >
+                <option value="">Duplicate project to remove...</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                title="Swap source and target"
+                onClick={() => {
+                  const prevSource = mergeSourceId;
+                  setMergeSourceId(mergeTargetId);
+                  setMergeTargetId(prevSource);
+                }}
+                className="p-1.5 rounded-md border bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] self-center"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+              </button>
+              <select
+                required
+                value={mergeTargetId}
+                onChange={(e) => setMergeTargetId(e.target.value)}
+                className="flex-1 rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
+              >
+                <option value="">Keep this project...</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {mergeError && (
+              <p className="text-xs text-rose-600 dark:text-rose-400">
+                {mergeError}
+              </p>
+            )}
+            {mergeSuccess && (
+              <p className="text-xs text-emerald-600 dark:text-emerald-400">
+                {mergeSuccess}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMerging(false)}
+                className="px-3 py-1.5 text-xs rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  mergeBusy ||
+                  !mergeSourceId ||
+                  !mergeTargetId ||
+                  mergeSourceId === mergeTargetId
+                }
+                className="px-3.5 py-1.5 text-xs rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 text-[var(--accent-fg)] font-medium"
+              >
+                {mergeBusy ? "Merging..." : "Merge Projects"}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
 
       {creating && (
         <form
