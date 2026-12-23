@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       "Local-first PM second brain for projects, meetings, decisions, stakeholders, and tasks.",
     start_url: "/",
     display: "standalone",
-    background_color: "#09090b",
-    theme_color: "#6366f1",
+    background_color: "#0a0a0b",
+    theme_color: "#d9381e",
     icons: [
       {
         src: "/favicon.ico",

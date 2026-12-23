@@ -57,13 +57,21 @@ function deriveCounts(payload: JsonImportPayload): BrowserAutosaveCounts {
 
 export function isAutosaveEnabled(): boolean {
   if (typeof window === "undefined") return true;
-  const raw = window.localStorage.getItem(ENABLED_KEY);
-  return raw !== "false";
+  try {
+    const raw = window.localStorage.getItem(ENABLED_KEY);
+    return raw !== "false";
+  } catch {
+    return true;
+  }
 }
 
 export function setAutosaveEnabled(enabled: boolean): void {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(ENABLED_KEY, enabled ? "true" : "false");
+  try {
+    window.localStorage.setItem(ENABLED_KEY, enabled ? "true" : "false");
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
 }
 
 export function getBrowserAutosaveMeta(): BrowserAutosaveMeta | null {
@@ -86,18 +94,25 @@ export async function saveBrowserSnapshot(
 
   let storage: "indexeddb" | "localstorage" = "indexeddb";
 
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openAutosaveDb();
+    db = await openAutosaveDb();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
+      const tx = db!.transaction(STORE_NAME, "readwrite");
       tx.objectStore(STORE_NAME).put(record, LATEST_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error("IndexedDB write failed"));
+      tx.onabort = () => reject(tx.error || new Error("IndexedDB write aborted"));
     });
-    db.close();
   } catch {
     storage = "localstorage";
-    window.localStorage.setItem(FALLBACK_KEY, JSON.stringify(record));
+    try {
+      window.localStorage.setItem(FALLBACK_KEY, JSON.stringify(record));
+    } catch {
+      // Local disk autosave already succeeded; don't crash on localStorage quota
+    }
+  } finally {
+    db?.close();
   }
 
   const meta: BrowserAutosaveMeta = { savedAt, counts, storage };
@@ -112,11 +127,12 @@ export async function saveBrowserSnapshot(
 export async function loadBrowserSnapshot(): Promise<BrowserAutosaveRecord | null> {
   if (typeof window === "undefined") return null;
 
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openAutosaveDb();
+    db = await openAutosaveDb();
     const record = await new Promise<BrowserAutosaveRecord | null>(
       (resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
+        const tx = db!.transaction(STORE_NAME, "readonly");
         const req = tx.objectStore(STORE_NAME).get(LATEST_KEY);
         req.onsuccess = () =>
           resolve((req.result as BrowserAutosaveRecord | undefined) ?? null);
@@ -124,12 +140,13 @@ export async function loadBrowserSnapshot(): Promise<BrowserAutosaveRecord | nul
           reject(req.error || new Error("IndexedDB read failed"));
       }
     );
-    db.close();
     if (record && record.payload && Array.isArray(record.payload.entities)) {
       return record;
     }
   } catch {
     // Fall through to localStorage fallback
+  } finally {
+    db?.close();
   }
 
   try {

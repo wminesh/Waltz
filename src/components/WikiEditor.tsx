@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { Entity, EntityType } from "@/lib/types";
 import { EntityTypeBadge } from "./EntityBadge";
+import { useWorkspace } from "./ThemeProvider";
 import { Plus } from "lucide-react";
 
 interface WikiEditorProps {
@@ -14,11 +15,11 @@ interface WikiEditorProps {
   onSubmitShortcut?: () => void;
 }
 
+// Note: Decisions require selecting a project, so inline creation omits "decision"
 const CREATABLE_TYPES: Array<{ type: EntityType; label: string }> = [
   { type: "stakeholder", label: "Stakeholder" },
   { type: "project", label: "Project" },
   { type: "meeting", label: "Meeting" },
-  { type: "decision", label: "Decision" },
   { type: "note", label: "Note" },
 ];
 
@@ -30,6 +31,7 @@ export function WikiEditor({
   className = "",
   onSubmitShortcut,
 }: WikiEditorProps) {
+  const { refreshTick, triggerRefresh } = useWorkspace();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [entities, setEntities] = useState<Entity[]>([]);
   const [tags, setTags] = useState<Array<{ tag: string; count: number }>>([]);
@@ -43,29 +45,26 @@ export function WikiEditor({
   );
   const [activeIndex, setActiveIndex] = useState(0);
   const [creating, setCreating] = useState(false);
-
-  const loadSuggestions = async () => {
-    try {
-      const [entRes, metaRes] = await Promise.all([
-        fetch("/api/entities"),
-        fetch("/api/meta"),
-      ]);
-      if (entRes.ok) {
-        const d = await entRes.json();
-        setEntities(d.entities || []);
-      }
-      if (metaRes.ok) {
-        const m = await metaRes.json();
-        setTags(m.tags || []);
-      }
-    } catch {
-      // ignore
-    }
-  };
+  const [createError, setCreateError] = useState("");
 
   useEffect(() => {
-    loadSuggestions();
-  }, []);
+    const controller = new AbortController();
+    Promise.all([
+      fetch("/api/entities", { signal: controller.signal }).then((r) =>
+        r.ok ? r.json() : null
+      ),
+      fetch("/api/meta", { signal: controller.signal }).then((r) =>
+        r.ok ? r.json() : null
+      ),
+    ])
+      .then(([entData, metaData]) => {
+        if (controller.signal.aborted) return;
+        if (entData?.entities) setEntities(entData.entities);
+        if (metaData?.tags) setTags(metaData.tags);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [refreshTick]);
 
   const detectTrigger = (text: string, cursor: number) => {
     const before = text.slice(0, cursor);
@@ -77,6 +76,7 @@ export function WikiEditor({
         query: wikiMatch[1],
       });
       setActiveIndex(0);
+      setCreateError("");
       return;
     }
 
@@ -88,11 +88,13 @@ export function WikiEditor({
         query: tagMatch[1],
       });
       setActiveIndex(0);
+      setCreateError("");
       return;
     }
 
     setTrigger(null);
     setWikiTypeFilter("all");
+    setCreateError("");
   };
 
   const insertReplacement = (replacement: string) => {
@@ -116,6 +118,7 @@ export function WikiEditor({
   const handleCreateInline = async (type: EntityType) => {
     if (!trigger || !trigger.query.trim() || creating) return;
     setCreating(true);
+    setCreateError("");
     try {
       const res = await fetch("/api/entities", {
         method: "POST",
@@ -130,7 +133,13 @@ export function WikiEditor({
         const { entity } = await res.json();
         setEntities((prev) => [entity, ...prev]);
         insertReplacement(`[[${entity.title}]] `);
+        triggerRefresh();
+      } else {
+        const err = await res.json().catch(() => null);
+        setCreateError(err?.error || "Could not create entity.");
       }
+    } catch {
+      setCreateError("Network error while creating entity.");
     } finally {
       setCreating(false);
     }
@@ -223,10 +232,7 @@ export function WikiEditor({
           detectTrigger(e.target.value, e.target.selectionStart);
         }}
         onClick={(e) =>
-          detectTrigger(
-            e.currentTarget.value,
-            e.currentTarget.selectionStart
-          )
+          detectTrigger(e.currentTarget.value, e.currentTarget.selectionStart)
         }
         onKeyDown={handleKeyDown}
         className={`w-full rounded-md border bg-[var(--bg-card)] px-3 py-2.5 text-sm leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] placeholder:opacity-100 focus:outline-none focus:border-[var(--border-strong)] focus:ring-2 focus:ring-[var(--accent-soft)] font-mono ${className}`}
@@ -312,6 +318,7 @@ export function WikiEditor({
                         key={ct.type}
                         type="button"
                         disabled={creating}
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => handleCreateInline(ct.type)}
                         className="inline-flex items-center gap-1 rounded-md border bg-[var(--bg-card)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)] transition-colors"
                       >
@@ -320,6 +327,11 @@ export function WikiEditor({
                       </button>
                     ))}
                   </div>
+                  {createError && (
+                    <p className="px-2 pb-1 text-[11px] text-rose-500">
+                      {createError}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -341,6 +353,7 @@ export function WikiEditor({
                   <button
                     key={t.tag}
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => insertReplacement(`#${t.tag} `)}
                     className={`w-full flex items-center justify-between px-2.5 py-1.5 text-left text-xs rounded-md ${
                       idx === activeIndex

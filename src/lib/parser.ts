@@ -141,3 +141,22 @@ export function removeCheckboxLine(markdown: string, lineIndex: number): string 
   lines.splice(lineIndex, 1);
   return lines.join("\n");
 }
+
+/**
+ * Update the text of a specific checkbox line at `lineIndex` while preserving its bullet and check state.
+ */
+export function updateCheckboxLineTitle(
+  markdown: string,
+  lineIndex: number,
+  nextTitle: string
+): string {
+  const lines = markdown.split(/\r?\n/);
+  if (lineIndex < 0 || lineIndex >= lines.length) return markdown;
+  const line = lines[lineIndex];
+  const updated = line.replace(
+    /^(\s*[-*]\s+\[[ xX]\]\s+).+$/,
+    `$1${nextTitle.trim()}`
+  );
+  lines[lineIndex] = updated;
+  return lines.join("\n");
+}

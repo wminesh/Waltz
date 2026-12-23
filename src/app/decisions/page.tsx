@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useApp } from "@/components/ThemeProvider";
+import { useWorkspace } from "@/components/ThemeProvider";
 import { StatusBadge } from "@/components/EntityBadge";
 import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
 import { matchesProjectFilter } from "@/lib/project-filter";
@@ -24,18 +24,14 @@ const DECISION_STATUSES: Array<{ value: DecisionStatus | ""; label: string }> = 
 ];
 
 export default function DecisionsPage() {
-  const { refreshTick, triggerRefresh } = useApp();
+  const { refreshTick, triggerRefresh } = useWorkspace();
   const router = useRouter();
   const [decisions, setDecisions] = useState<Entity[]>([]);
   const [projects, setProjects] = useState<Entity[]>([]);
   const [stakeholders, setStakeholders] = useState<Entity[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
-  const [creating, setCreating] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("new") === "1"
-  );
+  const [creating, setCreating] = useState(false);
 
   const [title, setTitle] = useState("");
   const [status, setStatus] = useState<DecisionStatus>("proposed");
@@ -47,36 +43,40 @@ export default function DecisionsPage() {
   const [teamsLink, setTeamsLink] = useState("");
   const [formError, setFormError] = useState("");
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const [dRes, pRes, sRes] = await Promise.all([
-        fetch("/api/entities?type=decision", { signal }),
-        fetch("/api/entities?type=project", { signal }),
-        fetch("/api/entities?type=stakeholder", { signal }),
-      ]);
-      if (signal?.aborted) return;
-      if (dRes.ok) {
-        const d = await dRes.json();
-        setDecisions(d.entities || []);
-      }
-      if (pRes.ok) {
-        const p = await pRes.json();
-        setProjects(p.entities || []);
-      }
-      if (sRes.ok) {
-        const s = await sRes.json();
-        setStakeholders(s.entities || []);
-      }
-    } catch {
-      // Ignore aborted or transient network errors
+  // Open creation form when navigated via /decisions?new=1 without hydration mismatch
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("new") === "1") {
+      const timer = window.setTimeout(() => setCreating(true), 0);
+      return () => window.clearTimeout(timer);
     }
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
-    load(controller.signal);
+    Promise.all([
+      fetch("/api/entities?type=decision", { signal: controller.signal }),
+      fetch("/api/entities?type=project", { signal: controller.signal }),
+      fetch("/api/entities?type=stakeholder", { signal: controller.signal }),
+    ])
+      .then(async ([dRes, pRes, sRes]) => {
+        if (controller.signal.aborted) return;
+        if (dRes.ok) {
+          const d = await dRes.json();
+          setDecisions(d.entities || []);
+        }
+        if (pRes.ok) {
+          const p = await pRes.json();
+          setProjects(p.entities || []);
+        }
+        if (sRes.ok) {
+          const s = await sRes.json();
+          setStakeholders(s.entities || []);
+        }
+      })
+      .catch(() => {});
     return () => controller.abort();
-  }, [load, refreshTick]);
+  }, [refreshTick]);
 
   const projectMap = new Map(projects.map((p) => [p.id, p.title]));
 

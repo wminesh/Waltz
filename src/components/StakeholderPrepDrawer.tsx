@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useApp } from "./ThemeProvider";
+import { useModals, useWorkspace } from "./ThemeProvider";
 import { StatusBadge } from "./EntityBadge";
 import { cleanTaskTitle } from "@/lib/parser";
 import { formatStakeholderPrepMarkdown } from "@/lib/stakeholder-prep";
@@ -24,17 +24,20 @@ import {
 } from "lucide-react";
 
 export function StakeholderPrepDrawer() {
-  const {
-    prepStakeholderId,
-    closeStakeholderPrep,
-    refreshTick,
-    triggerRefresh,
-  } = useApp();
+  const { prepStakeholderId, closeStakeholderPrep } = useModals();
+  const { refreshTick, triggerRefresh } = useWorkspace();
   const [brief, setBrief] = useState<StakeholderPrepBrief | null>(null);
   const [loadedForKey, setLoadedForKey] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [copied, setCopied] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const requestKey = prepStakeholderId
     ? `${prepStakeholderId}:${refreshTick}`
@@ -79,22 +82,27 @@ export function StakeholderPrepDrawer() {
   }, [prepStakeholderId, requestKey]);
 
   useEffect(() => {
-    if (!prepStakeholderId) return;
+    if (!prepStakeholderId || emailOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeStakeholderPrep();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [prepStakeholderId, closeStakeholderPrep]);
+  }, [prepStakeholderId, emailOpen, closeStakeholderPrep]);
 
   if (!prepStakeholderId) return null;
 
   const handleCopyAgenda = async () => {
     if (!brief) return;
-    const md = formatStakeholderPrepMarkdown(brief);
-    await navigator.clipboard.writeText(md);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      const md = formatStakeholderPrepMarkdown(brief);
+      await navigator.clipboard.writeText(md);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard API unavailable
+    }
   };
 
   const handleToggleTask = async (taskId: string, done: boolean) => {

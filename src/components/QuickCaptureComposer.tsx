@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { useApp } from "./ThemeProvider";
+import { useModals, useWorkspace } from "./ThemeProvider";
 import { WikiEditor } from "./WikiEditor";
 import {
   normalizeFlexibleJsonPayload,
@@ -43,12 +43,8 @@ export function QuickCaptureComposer({
   onSaved,
   variant = "inline",
 }: QuickCaptureComposerProps) {
-  const {
-    openImportMeeting,
-    openImportJsonWithPayload,
-    triggerRefresh,
-    refreshTick,
-  } = useApp();
+  const { openImportMeeting, openImportJsonWithPayload } = useModals();
+  const { triggerRefresh, refreshTick } = useWorkspace();
 
   const [mode, setMode] = useState<CaptureMode>("capture");
   const [body, setBody] = useState("");
@@ -59,12 +55,16 @@ export function QuickCaptureComposer({
 
   useEffect(() => {
     if (externalProjects) return;
-    fetch("/api/entities?type=project")
+    const controller = new AbortController();
+    fetch("/api/entities?type=project", { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d?.entities) setFetchedProjects(d.entities);
+        if (!controller.signal.aborted && d?.entities) {
+          setFetchedProjects(d.entities);
+        }
       })
       .catch(() => {});
+    return () => controller.abort();
   }, [externalProjects, refreshTick]);
 
   const projects = externalProjects ?? fetchedProjects;

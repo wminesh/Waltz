@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { extractEmailFromTeamsInput } from "@/lib/meeting-email";
 import { resolveStakeholderTeamsInput } from "@/lib/teams";
 import type { Entity } from "@/lib/types";
@@ -33,6 +33,13 @@ function SingleRecipientField({
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    };
+  }, []);
 
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -123,7 +130,10 @@ function SingleRecipientField({
           <input
             value={query}
             onFocus={() => setOpen(true)}
-            onBlur={() => setTimeout(() => setOpen(false), 120)}
+            onBlur={() => {
+              if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = setTimeout(() => setOpen(false), 120);
+            }}
             onChange={(e) => {
               setQuery(e.target.value);
               setActiveIndex(0);

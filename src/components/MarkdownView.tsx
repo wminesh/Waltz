@@ -19,23 +19,26 @@ export function MarkdownView({
 }: MarkdownViewProps) {
   if (!content.trim()) {
     return (
-      <p className="text-sm italic text-[var(--text-muted)]">
-        No notes yet.
-      </p>
+      <p className="text-sm italic text-[var(--text-muted)]">No notes yet.</p>
     );
   }
 
   const lines = content.split(/\r?\n/);
 
   const renderInline = (text: string) => {
-    // Split on [[WikiLink]], #tag, `code`, **bold**
-    const parts = text.split(/(\[\[[^[\]]+\]\]|(?:^|\s)#[a-zA-Z][a-zA-Z0-9_-]*|`[^`]+`|\*\*[^*]+\*\*)/g);
+    // Split on [[WikiLink]], [label](safe-url), #tag, `code`, **bold**, *italic*
+    const parts = text.split(
+      /(\[\[[^[\]]+\]\]|\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\)|(?:^|\s)#[a-zA-Z][a-zA-Z0-9_-]*|`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*)/g
+    );
     return parts.map((part, i) => {
       if (!part) return null;
 
       if (part.startsWith("[[") && part.endsWith("]]")) {
-        const raw = part.slice(2, -2).split("|")[0].trim();
-        const target = entitiesByTitle?.get(raw.toLowerCase());
+        const inner = part.slice(2, -2);
+        const [rawTitle, rawAlias] = inner.split("|");
+        const title = rawTitle.trim();
+        const display = (rawAlias || rawTitle).trim();
+        const target = entitiesByTitle?.get(title.toLowerCase());
         if (target) {
           return (
             <Link
@@ -43,7 +46,7 @@ export function MarkdownView({
               href={`/entity/${target.id}`}
               className="inline-flex items-center rounded bg-indigo-500/12 px-1.5 py-0.5 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/20 font-medium transition-colors"
             >
-              {raw}
+              {display}
             </Link>
           );
         }
@@ -52,8 +55,36 @@ export function MarkdownView({
             key={i}
             className="inline-flex items-center rounded bg-zinc-500/15 px-1.5 py-0.5 text-[var(--text-secondary)] font-medium"
           >
-            {raw}
+            {display}
           </span>
+        );
+      }
+
+      const mdLink = /^\[([^\]]+)\]\(((?:https?:\/\/|\/)[^)\s]+)\)$/.exec(part);
+      if (mdLink) {
+        const [, label, href] = mdLink;
+        const isExternal = /^https?:\/\//i.test(href);
+        if (isExternal) {
+          return (
+            <a
+              key={i}
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[var(--accent-text)] underline underline-offset-2 hover:opacity-80"
+            >
+              {label}
+            </a>
+          );
+        }
+        return (
+          <Link
+            key={i}
+            href={href}
+            className="text-[var(--accent-text)] underline underline-offset-2 hover:opacity-80"
+          >
+            {label}
+          </Link>
         );
       }
 
@@ -86,11 +117,19 @@ export function MarkdownView({
         );
       }
 
-      if (part.startsWith("**") && part.endsWith("**")) {
+      if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
         return (
           <strong key={i} className="font-semibold text-[var(--text-primary)]">
             {part.slice(2, -2)}
           </strong>
+        );
+      }
+
+      if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+        return (
+          <em key={i} className="italic text-[var(--text-secondary)]">
+            {part.slice(1, -1)}
+          </em>
         );
       }
 
@@ -128,6 +167,27 @@ export function MarkdownView({
           );
         }
 
+        if (line.startsWith("> ")) {
+          return (
+            <blockquote
+              key={idx}
+              className="border-l-2 border-[var(--border-strong)] pl-3 py-0.5 text-xs text-[var(--text-secondary)] bg-[var(--bg-inset)]/50 rounded-r"
+            >
+              {renderInline(line.slice(2))}
+            </blockquote>
+          );
+        }
+
+        if (line.startsWith("#### ")) {
+          return (
+            <h5
+              key={idx}
+              className="pt-1.5 text-xs font-semibold text-[var(--text-primary)]"
+            >
+              {renderInline(line.slice(5))}
+            </h5>
+          );
+        }
         if (line.startsWith("### ")) {
           return (
             <h4

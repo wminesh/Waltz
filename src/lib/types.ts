@@ -87,6 +87,7 @@ export interface EntityLink {
   context_snippet: string;
   source_title?: string;
   source_type?: EntityType;
+  target_type?: EntityType;
   source_updated_at?: string;
 }
 

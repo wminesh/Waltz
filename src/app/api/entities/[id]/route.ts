@@ -5,9 +5,16 @@ import {
   getEntity,
   getOutgoingLinks,
   getRelatedContext,
-  listTasks,
+  listTasksForEntity,
   updateEntity,
 } from "@/lib/db";
+import {
+  isPlainObject,
+  jsonError,
+  parseEntityType,
+  parseHorizon,
+} from "@/lib/api-utils";
+import type { EntityMeta, EntityType, ProjectHorizon } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -15,34 +22,27 @@ export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { id } = await context.params;
-  const entity = getEntity(id);
-  if (!entity) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-  const backlinks = getBacklinks(id);
-  const outgoingLinks = getOutgoingLinks(id);
-  const relatedContext = getRelatedContext(id);
-  const normalizedTitle = entity.title.trim().toLowerCase();
-  const tasks = listTasks().filter((t) => {
-    if (t.source_entity_id === id || t.project_id === id) return true;
-    if (
-      entity.type === "stakeholder" &&
-      t.assignee &&
-      t.assignee.trim().toLowerCase() === normalizedTitle
-    ) {
-      return true;
+  try {
+    const { id } = await context.params;
+    const entity = getEntity(id);
+    if (!entity) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
-    return false;
-  });
+    const backlinks = getBacklinks(id);
+    const outgoingLinks = getOutgoingLinks(id);
+    const relatedContext = getRelatedContext(id);
+    const tasks = listTasksForEntity(id, entity.type, entity.title);
 
-  return NextResponse.json({
-    entity,
-    backlinks,
-    outgoingLinks,
-    relatedContext,
-    tasks,
-  });
+    return NextResponse.json({
+      entity,
+      backlinks,
+      outgoingLinks,
+      relatedContext,
+      tasks,
+    });
+  } catch (err) {
+    return jsonError(err, "Failed to load entity", 500);
+  }
 }
 
 export async function PATCH(
@@ -56,11 +56,112 @@ export async function PATCH(
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
     const body = await req.json();
-    const nextType = body.type ?? existing.type;
-    if (nextType === "decision") {
+    if (!isPlainObject(body)) {
+      return NextResponse.json(
+        { error: "Request body must be a JSON object." },
+        { status: 400 }
+      );
+    }
+
+    const patch: Partial<{
+      type: EntityType;
+      title: string;
+      body: string;
+      status: string;
+      horizon: ProjectHorizon;
+      quarter: string;
+      meta: EntityMeta;
+    }> = {};
+
+    if (body.type !== undefined) {
+      const parsedType = parseEntityType(body.type);
+      if (!parsedType) {
+        return NextResponse.json(
+          { error: `Invalid entity type "${String(body.type)}".` },
+          { status: 400 }
+        );
+      }
+      patch.type = parsedType;
+    }
+
+    if (body.title !== undefined) {
+      if (typeof body.title !== "string") {
+        return NextResponse.json(
+          { error: "Title must be a string." },
+          { status: 400 }
+        );
+      }
+      patch.title = body.title;
+    }
+
+    if (body.body !== undefined) {
+      if (typeof body.body !== "string") {
+        return NextResponse.json(
+          { error: "Body must be a string." },
+          { status: 400 }
+        );
+      }
+      patch.body = body.body;
+    }
+
+    if (body.status !== undefined) {
+      if (typeof body.status !== "string") {
+        return NextResponse.json(
+          { error: "Status must be a string." },
+          { status: 400 }
+        );
+      }
+      patch.status = body.status;
+    }
+
+    if (body.horizon !== undefined) {
+      const parsedHorizon = parseHorizon(body.horizon);
+      if (parsedHorizon === null) {
+        return NextResponse.json(
+          { error: `Invalid horizon "${String(body.horizon)}".` },
+          { status: 400 }
+        );
+      }
+      patch.horizon = parsedHorizon;
+    }
+
+    if (body.quarter !== undefined) {
+      if (typeof body.quarter !== "string") {
+        return NextResponse.json(
+          { error: "Quarter must be a string." },
+          { status: 400 }
+        );
+      }
+      patch.quarter = body.quarter;
+    }
+
+    if (body.meta !== undefined) {
+      if (!isPlainObject(body.meta)) {
+        return NextResponse.json(
+          { error: "Metadata must be a JSON object." },
+          { status: 400 }
+        );
+      }
+      patch.meta = body.meta as EntityMeta;
+    }
+
+    const nextType = patch.type ?? existing.type;
+    const isConvertingToDecision =
+      existing.type !== "decision" && nextType === "decision";
+    const isClearingProjectId =
+      patch.meta !== undefined &&
+      "projectId" in patch.meta &&
+      (typeof patch.meta.projectId !== "string" || !patch.meta.projectId.trim());
+
+    // Require a linked project when converting to a decision or explicitly unsetting projectId;
+    // allow editing title/status/body on legacy/imported decisions that were created without one.
+    if (
+      nextType === "decision" &&
+      (isConvertingToDecision || isClearingProjectId)
+    ) {
       const mergedProjectId =
-        body.meta && "projectId" in body.meta
-          ? body.meta.projectId
+        patch.meta && "projectId" in patch.meta
+          ? patch.meta.projectId
           : existing.meta.projectId;
       if (typeof mergedProjectId !== "string" || !mergedProjectId.trim()) {
         return NextResponse.json(
@@ -70,16 +171,13 @@ export async function PATCH(
       }
     }
 
-    const updated = updateEntity(id, body);
+    const updated = updateEntity(id, patch);
     if (!updated) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
     return NextResponse.json({ entity: updated });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update entity" },
-      { status: 400 }
-    );
+    return jsonError(err, "Failed to update entity", 400);
   }
 }
 
@@ -87,11 +185,15 @@ export async function DELETE(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { id } = await context.params;
-  const permanent = req.nextUrl.searchParams.get("permanent") === "1";
-  const ok = deleteEntity(id, { permanent });
-  if (!ok) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  try {
+    const { id } = await context.params;
+    const permanent = req.nextUrl.searchParams.get("permanent") === "1";
+    const ok = deleteEntity(id, { permanent });
+    if (!ok) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true, permanent });
+  } catch (err) {
+    return jsonError(err, "Failed to delete entity", 500);
   }
-  return NextResponse.json({ ok: true, permanent });
 }

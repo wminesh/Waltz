@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useApp } from "./ThemeProvider";
+import { useModals, useTheme, useWorkspace } from "./ThemeProvider";
 import { CommandPalette } from "./CommandPalette";
 import { ImportMeetingModal } from "./ImportMeetingModal";
 import { ImportJsonModal } from "./ImportJsonModal";
@@ -22,7 +22,6 @@ import {
   GitBranch,
   GitCommitHorizontal,
   Home,
-  Inbox,
   Map as MapIcon,
   Monitor,
   Moon,
@@ -55,19 +54,16 @@ interface NavItem {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { theme, themePreference, cycleTheme } = useTheme();
   const {
-    theme,
-    themePreference,
-    cycleTheme,
     setCmdOpen,
     setQuickCaptureOpen,
     setImportJsonOpen,
     setTrashOpen,
     undoToast,
     dismissUndoToast,
-    refreshTick,
-    triggerRefresh,
-  } = useApp();
+  } = useModals();
+  const { refreshTick, triggerRefresh } = useWorkspace();
   const [collapsed, setCollapsed] = useState(false);
   const [meta, setMeta] = useState<MetaCounts | null>(null);
   const [clearingSample, setClearingSample] = useState(false);
@@ -75,12 +71,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const dataMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch("/api/meta")
+    const controller = new AbortController();
+    fetch("/api/meta", { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d) setMeta(d);
+        if (!controller.signal.aborted && d) setMeta(d);
       })
       .catch(() => {});
+    return () => controller.abort();
   }, [refreshTick]);
 
   useEffect(() => {

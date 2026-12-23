@@ -1,36 +1,39 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { useApp } from "./ThemeProvider";
+import { useModals, useWorkspace } from "./ThemeProvider";
 import { EntityTypeBadge } from "./EntityBadge";
 import type { Entity } from "@/lib/types";
 import { RotateCcw, Trash2, X } from "lucide-react";
 
 export function TrashDrawer() {
-  const { trashOpen, setTrashOpen, refreshTick, triggerRefresh } = useApp();
+  const { trashOpen, setTrashOpen } = useModals();
+  const { refreshTick, triggerRefresh } = useWorkspace();
   const [items, setItems] = useState<Entity[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [emptying, setEmptying] = useState(false);
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
+
+  const requestKey = trashOpen ? `open:${refreshTick}` : null;
+  const loading = Boolean(requestKey) && loadedKey !== requestKey;
 
   useEffect(() => {
-    if (!trashOpen) return;
-    let cancelled = false;
-    fetch("/api/trash")
+    if (!trashOpen || !requestKey) return;
+    const controller = new AbortController();
+    fetch("/api/trash", { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (!cancelled && data) {
-          setItems(data.entities || []);
-          setLoading(false);
+        if (!controller.signal.aborted) {
+          if (data) setItems(data.entities || []);
+          setLoadedKey(requestKey);
         }
       })
       .catch(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoadedKey(requestKey);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [trashOpen, refreshTick]);
+    return () => controller.abort();
+  }, [trashOpen, requestKey]);
 
   useEffect(() => {
     if (!trashOpen) return;
@@ -62,11 +65,16 @@ export function TrashDrawer() {
 
   const handleEmptyTrash = async () => {
     if (items.length === 0) return;
+    if (!confirmEmpty) {
+      setConfirmEmpty(true);
+      return;
+    }
     setEmptying(true);
     try {
       const res = await fetch("/api/trash", { method: "DELETE" });
       if (res.ok) {
         setItems([]);
+        setConfirmEmpty(false);
         triggerRefresh();
       }
     } finally {
@@ -95,14 +103,29 @@ export function TrashDrawer() {
           </div>
           <div className="flex items-center gap-2">
             {items.length > 0 && (
-              <button
-                type="button"
-                disabled={emptying}
-                onClick={handleEmptyTrash}
-                className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-500 hover:bg-rose-500/20 disabled:opacity-50 transition-colors"
-              >
-                {emptying ? "Emptying..." : "Empty Trash"}
-              </button>
+              <div className="flex items-center gap-1.5">
+                {confirmEmpty && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmEmpty(false)}
+                    className="rounded-md px-2 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={emptying}
+                  onClick={handleEmptyTrash}
+                  className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-500 hover:bg-rose-500/20 disabled:opacity-50 transition-colors"
+                >
+                  {emptying
+                    ? "Emptying..."
+                    : confirmEmpty
+                      ? "Confirm Empty"
+                      : "Empty Trash"}
+                </button>
+              </div>
             )}
             <button
               type="button"

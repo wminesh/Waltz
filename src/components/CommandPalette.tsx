@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useApp } from "./ThemeProvider";
+import { useModals, useWorkspace } from "./ThemeProvider";
 import { EntityTypeBadge } from "./EntityBadge";
 import { cleanTaskTitle } from "@/lib/parser";
 import type { EntityType, SearchResult, TaskItem } from "@/lib/types";
@@ -34,8 +34,8 @@ export function CommandPalette() {
     setQuickCaptureOpen,
     setImportMeetingOpen,
     setImportJsonOpen,
-    triggerRefresh,
-  } = useApp();
+  } = useModals();
+  const { triggerRefresh } = useWorkspace();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -49,26 +49,30 @@ export function CommandPalette() {
     if (!cmdOpen) {
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
         const params = new URLSearchParams();
         if (query.trim()) params.set("q", query.trim());
         if (typeFilter) params.set("type", typeFilter);
-        const res = await fetch(`/api/search?${params.toString()}`);
-        if (res.ok && !cancelled) {
+        const res = await fetch(`/api/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (res.ok && !controller.signal.aborted) {
           const data = await res.json();
           setResults(data.results || []);
           setTasks(data.tasks || []);
           setActiveIndex(0);
         }
+      } catch {
+        // Ignore aborted search requests
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }, 100);
     return () => {
-      cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [cmdOpen, query, typeFilter]);
@@ -80,18 +84,34 @@ export function CommandPalette() {
     return list;
   }, [results, tasks]);
 
+  const safeActiveIndex =
+    navItems.length > 0 ? Math.min(activeIndex, navItems.length - 1) : 0;
+
   const handleToggleTask = useCallback(
     async (task: TaskItem) => {
       const nextDone = !task.done;
       setTasks((prev) =>
         prev.map((t) => (t.id === task.id ? { ...t, done: nextDone } : t))
       );
-      await fetch(`/api/tasks/${task.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ done: nextDone }),
-      });
-      triggerRefresh();
+      try {
+        const res = await fetch(`/api/tasks/${task.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ done: nextDone }),
+        });
+        if (res.ok) {
+          triggerRefresh();
+        } else {
+          // Rollback on error
+          setTasks((prev) =>
+            prev.map((t) => (t.id === task.id ? { ...t, done: task.done } : t))
+          );
+        }
+      } catch {
+        setTasks((prev) =>
+          prev.map((t) => (t.id === task.id ? { ...t, done: task.done } : t))
+        );
+      }
     },
     [triggerRefresh]
   );
@@ -129,13 +149,13 @@ export function CommandPalette() {
         e.preventDefault();
         setActiveIndex((prev) => (prev - 1 + navItems.length) % navItems.length);
       } else if (e.key === "Enter") {
-        const current = navItems[activeIndex];
+        const current = navItems[safeActiveIndex];
         if (current) {
           e.preventDefault();
           activateNavItem(current);
         }
       } else if (e.key === " " && e.target instanceof HTMLInputElement === false) {
-        const current = navItems[activeIndex];
+        const current = navItems[safeActiveIndex];
         if (current?.kind === "task") {
           e.preventDefault();
           handleToggleTask(current.item);
@@ -144,14 +164,14 @@ export function CommandPalette() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cmdOpen, setCmdOpen, navItems, activeIndex, activateNavItem, handleToggleTask]);
+  }, [cmdOpen, setCmdOpen, navItems, safeActiveIndex, activateNavItem, handleToggleTask]);
 
   useEffect(() => {
-    const el = itemRefs.current[activeIndex];
+    const el = itemRefs.current[safeActiveIndex];
     if (el) {
       el.scrollIntoView({ block: "nearest" });
     }
-  }, [activeIndex]);
+  }, [safeActiveIndex]);
 
   if (!cmdOpen) return null;
 
@@ -184,12 +204,6 @@ export function CommandPalette() {
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === " " && navItems[activeIndex]?.kind === "task" && !query.endsWith(" ")) {
-                // Allow typing spaces in search input normally
-                return;
-              }
-            }}
             placeholder="Search entities, tasks, [[links]], #tags... (↑↓ navigate, Enter open)"
             className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
@@ -351,7 +365,7 @@ export function CommandPalette() {
               ) : (
                 <div className="space-y-1 mt-1">
                   {results.map((r, idx) => {
-                    const isSelected = activeIndex === idx;
+                    const isSelected = safeActiveIndex === idx;
                     return (
                       <div
                         key={r.id}
@@ -408,7 +422,7 @@ export function CommandPalette() {
                 <div className="space-y-1 mt-1">
                   {tasks.map((t, tIdx) => {
                     const globalIdx = results.length + tIdx;
-                    const isSelected = activeIndex === globalIdx;
+                    const isSelected = safeActiveIndex === globalIdx;
                     return (
                       <div
                         key={t.id}

@@ -5,12 +5,17 @@ import {
   purgeTrash,
   restoreEntity,
 } from "@/lib/db";
+import { jsonError } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const entities = listTrashedEntities();
-  return NextResponse.json({ entities });
+  try {
+    const entities = listTrashedEntities();
+    return NextResponse.json({ entities });
+  } catch (err) {
+    return jsonError(err, "Failed to load trash", 500);
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -23,27 +28,35 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "purge") {
-      const ok = deleteEntity(id, { permanent: true });
+      // Only allow permanently purging entities that are currently in Trash
+      const ok = deleteEntity(id, { permanent: true, requireTrashed: true });
       if (!ok) {
-        return NextResponse.json({ error: "Not found" }, { status: 404 });
+        return NextResponse.json(
+          { error: "Not found in trash" },
+          { status: 404 }
+        );
       }
       return NextResponse.json({ ok: true, action: "purge" });
     }
 
     const restored = restoreEntity(id);
     if (!restored) {
-      return NextResponse.json({ error: "Not found in trash" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Not found in trash" },
+        { status: 404 }
+      );
     }
     return NextResponse.json({ ok: true, action: "restore", entity: restored });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Trash operation failed" },
-      { status: 400 }
-    );
+    return jsonError(err, "Trash operation failed", 400);
   }
 }
 
 export async function DELETE() {
-  const purged = purgeTrash();
-  return NextResponse.json({ ok: true, purged });
+  try {
+    const purged = purgeTrash();
+    return NextResponse.json({ ok: true, purged });
+  } catch (err) {
+    return jsonError(err, "Failed to empty trash", 500);
+  }
 }

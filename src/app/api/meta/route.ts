@@ -2,37 +2,34 @@ import { NextResponse } from "next/server";
 import {
   clearSampleData,
   getAllTags,
+  getWorkspaceCounts,
   hasSampleData,
-  listEntities,
-  listTasks,
-  listTrashedEntities,
 } from "@/lib/db";
+import { jsonError } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const tags = getAllTags();
-  const sample = hasSampleData();
-  const entities = listEntities();
-  const openTasks = listTasks({ done: false }).length;
-  const unprocessedCaptures = entities.filter(
-    (e) => e.type === "capture" && e.status === "unprocessed"
-  ).length;
-  const trashedEntities = listTrashedEntities().length;
+  try {
+    const tags = getAllTags();
+    const sample = hasSampleData();
+    const counts = getWorkspaceCounts();
 
-  return NextResponse.json({
-    tags,
-    hasSampleData: sample,
-    counts: {
-      totalEntities: entities.length,
-      unprocessedCaptures,
-      openTasks,
-      trashedEntities,
-    },
-  });
+    return NextResponse.json({
+      tags,
+      hasSampleData: sample,
+      counts,
+    });
+  } catch (err) {
+    return jsonError(err, "Failed to load workspace metadata", 500);
+  }
 }
 
 export async function DELETE() {
-  const result = clearSampleData();
-  return NextResponse.json(result);
+  try {
+    const result = clearSampleData();
+    return NextResponse.json(result);
+  } catch (err) {
+    return jsonError(err, "Failed to clear sample data", 500);
+  }
 }

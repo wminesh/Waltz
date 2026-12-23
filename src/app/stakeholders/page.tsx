@@ -2,12 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useApp } from "@/components/ThemeProvider";
+import { useModals, useWorkspace } from "@/components/ThemeProvider";
 import { StakeholderEmailModal } from "@/components/StakeholderEmailModal";
+import { EntityMergePanel } from "@/components/EntityMergePanel";
 import { buildTeamsChatUrl, resolveStakeholderTeamsInput } from "@/lib/teams";
 import type { Entity } from "@/lib/types";
 import {
-  ArrowLeftRight,
   ClipboardList,
   GitMerge,
   Mail,
@@ -17,16 +17,13 @@ import {
 } from "lucide-react";
 
 export default function StakeholdersPage() {
-  const { refreshTick, triggerRefresh, openStakeholderPrep } = useApp();
+  const { refreshTick, triggerRefresh } = useWorkspace();
+  const { openStakeholderPrep } = useModals();
   const router = useRouter();
   const [stakeholders, setStakeholders] = useState<Entity[]>([]);
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [merging, setMerging] = useState(false);
-  const [mergeSourceId, setMergeSourceId] = useState("");
-  const [mergeTargetId, setMergeTargetId] = useState("");
-  const [mergeBusy, setMergeBusy] = useState(false);
-  const [mergeError, setMergeError] = useState("");
   const [mergeSuccess, setMergeSuccess] = useState("");
 
   const [name, setName] = useState("");
@@ -37,18 +34,16 @@ export default function StakeholdersPage() {
   const [emailTargetId, setEmailTargetId] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    fetch("/api/entities?type=stakeholder")
+    const controller = new AbortController();
+    fetch("/api/entities?type=stakeholder", { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((d) => {
-        if (!cancelled && d) {
+        if (!controller.signal.aborted && d) {
           setStakeholders(d.entities || []);
         }
       })
       .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [refreshTick]);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -83,55 +78,6 @@ export default function StakeholdersPage() {
     }
   };
 
-  const handleMerge = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!mergeSourceId || !mergeTargetId || mergeSourceId === mergeTargetId) {
-      setMergeError("Select two different stakeholders to merge.");
-      return;
-    }
-    setMergeBusy(true);
-    setMergeError("");
-    setMergeSuccess("");
-    try {
-      const res = await fetch("/api/stakeholders/merge", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sourceId: mergeSourceId,
-          targetId: mergeTargetId,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setMergeError(data.error || "Failed to merge stakeholders");
-        return;
-      }
-      setMergeSuccess(
-        `Merged "${data.result.sourceTitle}" into "${data.result.target.title}" (${data.result.tasksReassigned} task(s), ${data.result.entitiesUpdated} linked item(s) updated).`
-      );
-      setMerging(false);
-      setMergeSourceId("");
-      setMergeTargetId("");
-      triggerRefresh();
-    } finally {
-      setMergeBusy(false);
-    }
-  };
-
-  const openMergePanel = () => {
-    setMergeError("");
-    setMergeSuccess("");
-    setCreating(false);
-    setMerging((prev) => {
-      const next = !prev;
-      if (next && stakeholders.length >= 2) {
-        setMergeSourceId((s) => s || stakeholders[1].id);
-        setMergeTargetId((t) => t || stakeholders[0].id);
-      }
-      return next;
-    });
-  };
-
   const filtered = stakeholders.filter((s) => {
     if (!query.trim()) return true;
     const q = query.toLowerCase();
@@ -164,7 +110,11 @@ export default function StakeholdersPage() {
           {stakeholders.length >= 2 && (
             <button
               type="button"
-              onClick={openMergePanel}
+              onClick={() => {
+                setCreating(false);
+                setMergeSuccess("");
+                setMerging((prev) => !prev);
+              }}
               className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-[var(--shadow-sm)] transition-colors"
             >
               <GitMerge className="w-3.5 h-3.5" />
@@ -199,97 +149,22 @@ export default function StakeholdersPage() {
       )}
 
       {merging && (
-        <form
-          onSubmit={handleMerge}
-          className="rounded-lg border bg-[var(--bg-card)] shadow-[var(--shadow-sm)] overflow-hidden"
-        >
-          <div className="border-b bg-[var(--bg-inset)] px-4 py-2 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-            Merge Duplicate Stakeholders
-          </div>
-          <div className="p-4 space-y-3">
-            <p className="text-xs text-[var(--text-secondary)]">
-              All assigned tasks, meeting attendees, wiki-links, tags, notes, and
-              missing metadata from the source stakeholder will be transferred to
-              the target stakeholder before removing the duplicate.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-end gap-2">
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--text-muted)]">
-                  Merge from (will be removed)
-                </label>
-                <select
-                  value={mergeSourceId}
-                  onChange={(e) => setMergeSourceId(e.target.value)}
-                  className="w-full rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
-                >
-                  <option value="">Select source stakeholder...</option>
-                  {stakeholders.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title}
-                      {s.meta.role ? ` (${s.meta.role})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="button"
-                title="Swap source and target"
-                onClick={() => {
-                  setMergeSourceId(mergeTargetId);
-                  setMergeTargetId(mergeSourceId);
-                }}
-                className="p-1.5 rounded-md border bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] self-end"
-              >
-                <ArrowLeftRight className="w-3.5 h-3.5" />
-              </button>
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--text-muted)]">
-                  Into (keep this stakeholder)
-                </label>
-                <select
-                  value={mergeTargetId}
-                  onChange={(e) => setMergeTargetId(e.target.value)}
-                  className="w-full rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
-                >
-                  <option value="">Select target stakeholder...</option>
-                  {stakeholders.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title}
-                      {s.meta.role ? ` (${s.meta.role})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            {mergeError && (
-              <p className="text-xs text-red-600 dark:text-red-400">
-                {mergeError}
-              </p>
-            )}
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setMerging(false)}
-                className="px-3 py-1.5 text-xs rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={
-                  mergeBusy ||
-                  !mergeSourceId ||
-                  !mergeTargetId ||
-                  mergeSourceId === mergeTargetId
-                }
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-fg)] font-medium shadow-[var(--shadow-sm)]"
-              >
-                <GitMerge className="w-3.5 h-3.5" />
-                {mergeBusy ? "Merging..." : "Merge Stakeholders"}
-              </button>
-            </div>
-          </div>
-        </form>
+        <EntityMergePanel
+          heading="Merge Duplicate Stakeholders"
+          description="All assigned tasks, meeting attendees, decision stakeholders, wiki-links, tags, notes, and missing metadata from the source stakeholder will be transferred to the target stakeholder before removing the duplicate."
+          entityNoun="stakeholder"
+          endpoint="/api/stakeholders/merge"
+          items={stakeholders}
+          formatOptionLabel={(s) =>
+            s.meta.role ? `${s.title} (${s.meta.role})` : s.title
+          }
+          onMerged={(msg) => {
+            setMergeSuccess(msg);
+            setMerging(false);
+            triggerRefresh();
+          }}
+          onClose={() => setMerging(false)}
+        />
       )}
 
       {creating && (
@@ -365,6 +240,14 @@ export default function StakeholdersPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
         {filtered.map((s) => {
           const teamsUrl = buildTeamsChatUrl(resolveStakeholderTeamsInput(s));
+          const initials =
+            s.title
+              .trim()
+              .split(/\s+/)
+              .map((w) => w[0] || "")
+              .join("")
+              .slice(0, 2)
+              .toUpperCase() || "?";
           return (
             <div
               key={s.id}
@@ -382,12 +265,7 @@ export default function StakeholdersPage() {
               <div className="space-y-2">
                 <div className="flex items-center gap-3">
                   <div className="h-9 w-9 rounded-md border bg-[var(--bg-inset)] text-[var(--text-primary)] flex items-center justify-center font-mono font-semibold text-xs shrink-0">
-                    {s.title
-                      .split(" ")
-                      .map((w) => w[0])
-                      .join("")
-                      .slice(0, 2)
-                      .toUpperCase()}
+                    {initials}
                   </div>
                   <div className="min-w-0">
                     <h2 className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-text)] transition-colors truncate">

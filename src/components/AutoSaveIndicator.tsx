@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { useApp } from "./ThemeProvider";
+import { useAutosave, useModals } from "./ThemeProvider";
 import { loadBrowserSnapshot } from "@/lib/autosave-client";
 import {
   Check,
@@ -14,11 +14,12 @@ import {
   RotateCcw,
 } from "lucide-react";
 
-function formatRelativeTime(iso: string | null): string {
+function formatRelativeTime(iso: string | null, nowMs: number | null): string {
   if (!iso) return "Not saved yet";
+  if (nowMs === null) return "Saved";
   const diffSec = Math.max(
     0,
-    Math.floor((Date.now() - new Date(iso).getTime()) / 1000)
+    Math.floor((nowMs - new Date(iso).getTime()) / 1000)
   );
   if (diffSec < 5) return "Just now";
   if (diffSec < 60) return `${diffSec}s ago`;
@@ -36,20 +37,26 @@ export function AutoSaveIndicator() {
     autosaveState,
     lastAutosavedAt,
     autosaveCounts,
+    autosaveStorage,
     autosaveFilePath,
     autosaveError,
     runAutosaveNow,
-    openImportJsonWithPayload,
-  } = useApp();
+  } = useAutosave();
+  const { openImportJsonWithPayload } = useModals();
 
   const [open, setOpen] = useState(false);
-  const [, setTick] = useState(0);
+  const [nowMs, setNowMs] = useState<number | null>(null);
   const [restoring, setRestoring] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const id = window.setInterval(() => setTick((t) => t + 1), 10_000);
-    return () => window.clearInterval(id);
+    const tick = () => setNowMs(Date.now());
+    const initTimer = window.setTimeout(tick, 0);
+    const id = window.setInterval(tick, 10_000);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(id);
+    };
   }, []);
 
   useEffect(() => {
@@ -62,8 +69,15 @@ export function AutoSaveIndicator() {
         setOpen(false);
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
     window.addEventListener("mousedown", onPointerDown);
-    return () => window.removeEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [open]);
 
   const handleRestore = async () => {
@@ -106,7 +120,7 @@ export function AutoSaveIndicator() {
       : autosaveState === "error"
         ? "Auto-save error"
         : lastAutosavedAt
-          ? `Saved ${formatRelativeTime(lastAutosavedAt)}`
+          ? `Saved ${formatRelativeTime(lastAutosavedAt, nowMs)}`
           : "Auto-save ready";
 
   return (
@@ -134,7 +148,7 @@ export function AutoSaveIndicator() {
                 Local JSON Auto-Save
               </div>
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                Saves every 30s, on edits, and when closing the tab.
+                Saves automatically on edits and when closing the tab.
               </p>
             </div>
             <button
@@ -181,14 +195,21 @@ export function AutoSaveIndicator() {
             )}
             <div className="flex items-center justify-between">
               <span className="text-[var(--text-muted)]">Browser copy</span>
-              <span className="text-[var(--text-secondary)]">IndexedDB</span>
+              <span className="text-[var(--text-secondary)]">
+                {autosaveStorage === "localstorage"
+                  ? "localStorage (fallback)"
+                  : "IndexedDB"}
+              </span>
             </div>
             {autosaveFilePath && (
               <div className="pt-1 border-t border-[var(--border)]">
                 <div className="text-[10px] text-[var(--text-muted)]">
                   Local disk file
                 </div>
-                <div className="text-[10px] font-mono text-[var(--text-secondary)] truncate" title={autosaveFilePath}>
+                <div
+                  className="text-[10px] font-mono text-[var(--text-secondary)] truncate"
+                  title={autosaveFilePath}
+                >
                   {autosaveFilePath}
                 </div>
               </div>

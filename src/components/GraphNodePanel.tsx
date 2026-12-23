@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useApp } from "@/components/ThemeProvider";
+import { useWorkspace } from "@/components/ThemeProvider";
 import { EntityTypeBadge } from "@/components/EntityBadge";
 import { MarkdownView } from "@/components/MarkdownView";
 import { BriefingDrawer } from "@/components/BriefingDrawer";
@@ -57,28 +57,32 @@ export function GraphNodePanel({
   onLinkProject,
   onQuickStatus,
 }: GraphNodePanelProps) {
-  const { refreshTick, triggerRefresh } = useApp();
+  const { refreshTick, triggerRefresh } = useWorkspace();
   const [detail, setDetail] = useState<EntityDetailResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [togglingTaskId, setTogglingTaskId] = useState<string | null>(null);
   const [briefingOpen, setBriefingOpen] = useState(false);
 
-  const fetchDetail = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/entities/${node.id}`);
-      if (res.ok) {
-        const data: EntityDetailResponse = await res.json();
-        setDetail(data);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [node.id]);
+  const requestKey = `${node.id}:${refreshTick}`;
+  const loading = loadedKey !== requestKey;
 
   useEffect(() => {
-    fetchDetail();
-  }, [fetchDetail, refreshTick]);
+    const controller = new AbortController();
+    fetch(`/api/entities/${node.id}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: EntityDetailResponse | null) => {
+        if (!controller.signal.aborted) {
+          if (data) setDetail(data);
+          setLoadedKey(requestKey);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setLoadedKey(requestKey);
+        }
+      });
+    return () => controller.abort();
+  }, [node.id, requestKey]);
 
   const handleToggleTask = async (task: TaskItem) => {
     setTogglingTaskId(task.id);
@@ -217,7 +221,7 @@ export function GraphNodePanel({
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
               {node.status && (
                 <span className="rounded bg-black/5 dark:bg-white/10 px-1.5 py-0.5 capitalize text-[var(--text-secondary)]">
-                  {node.status.replace("_", " ")}
+                  {node.status.replace(/_/g, " ")}
                 </span>
               )}
               {node.horizon && (
@@ -436,9 +440,9 @@ export function GraphNodePanel({
                               {o.target_title}
                             </span>
                           </span>
-                          {o.source_type && (
+                          {(o.target_type || o.source_type) && (
                             <span className="text-[10px] text-[var(--text-muted)] capitalize shrink-0">
-                              {o.source_type}
+                              {o.target_type || o.source_type}
                             </span>
                           )}
                         </button>

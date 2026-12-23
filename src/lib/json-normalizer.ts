@@ -268,7 +268,7 @@ export function normalizeFlexibleJsonPayload(raw: unknown): JsonImportPayload {
           normalizeEntityItem(
             item as Record<string, unknown>,
             entityType,
-            entities.length + idx,
+            entities.length,
             now
           )
         );

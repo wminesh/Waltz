@@ -1,17 +1,46 @@
 import type { Entity, TaskItem } from "./types";
 
-export const CURRENT_USER_NAME = "Minesh Wadhwa";
+export const CURRENT_USER_NAME =
+  (typeof process !== "undefined" &&
+    process.env?.NEXT_PUBLIC_WALTZ_USER_NAME?.trim()) ||
+  "Minesh Wadhwa";
 
 const NORMALIZED_ME = CURRENT_USER_NAME.toLowerCase();
+const ME_TOKENS = NORMALIZED_ME.split(/\s+/).filter(Boolean);
+const ME_FIRST_NAME = ME_TOKENS[0] || NORMALIZED_ME;
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const FULL_NAME_RE = new RegExp(`\\b${escapeRe(NORMALIZED_ME)}\\b`, "i");
+const FIRST_NAME_RE =
+  ME_FIRST_NAME.length >= 3
+    ? new RegExp(`\\b${escapeRe(ME_FIRST_NAME)}\\b`, "i")
+    : null;
 
 /**
  * Check whether an assignee or name string refers to the current user.
+ * Uses exact match or whole-word first-name match (avoiding short-substring false positives).
  */
 export function matchesCurrentUser(value?: string | null): boolean {
-  const v = (value || "").trim().toLowerCase();
+  const v = (value || "").replace(/^\[\[|\]\]$/g, "").trim().toLowerCase();
   if (!v) return false;
   if (v === "me" || v === "self") return true;
-  return v === NORMALIZED_ME || v.includes(NORMALIZED_ME) || NORMALIZED_ME.includes(v);
+  if (v === NORMALIZED_ME) return true;
+  if (FULL_NAME_RE.test(v)) return true;
+
+  // Allow exact single-word first-name match (min 3 chars)
+  const tokens = v.split(/\s+/).filter(Boolean);
+  if (
+    tokens.length === 1 &&
+    ME_FIRST_NAME.length >= 3 &&
+    tokens[0] === ME_FIRST_NAME
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -47,8 +76,10 @@ export function isEntityRelatedToUser(
   if (entity.meta.stakeholders?.some((s) => matchesCurrentUser(s))) return true;
   if (matchesCurrentUser(entity.title)) return true;
 
-  const text = `${entity.body || ""}\n${entity.meta.decision || ""}\n${entity.meta.context || ""}`.toLowerCase();
-  if (text.includes("minesh")) return true;
+  const text = `${entity.body || ""}\n${entity.meta.decision || ""}\n${entity.meta.context || ""}`;
+  if (FULL_NAME_RE.test(text) || (FIRST_NAME_RE && FIRST_NAME_RE.test(text))) {
+    return true;
+  }
 
   if (relatedProjectIds) {
     if (relatedProjectIds.has(entity.id)) return true;

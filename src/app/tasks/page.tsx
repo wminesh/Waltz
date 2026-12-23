@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { useApp } from "@/components/ThemeProvider";
+import { useWorkspace } from "@/components/ThemeProvider";
 import { EditTaskModal } from "@/components/EditTaskModal";
 import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
+import { AssigneeSelect } from "@/components/AssigneeSelect";
 import { cleanTaskTitle } from "@/lib/parser";
 import { matchesProjectFilter } from "@/lib/project-filter";
 import { isTaskOnMyPlate } from "@/lib/user";
@@ -23,7 +24,6 @@ import {
   Pencil,
   Plus,
   Trash2,
-  X,
 } from "lucide-react";
 
 type TaskPriority = "high" | "medium" | "low";
@@ -62,7 +62,7 @@ const KANBAN_COLUMNS: Array<{
 ];
 
 export default function TasksPage() {
-  const { refreshTick, triggerRefresh } = useApp();
+  const { refreshTick, triggerRefresh } = useWorkspace();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [projects, setProjects] = useState<Entity[]>([]);
   const [stakeholders, setStakeholders] = useState<Entity[]>([]);
@@ -87,30 +87,31 @@ export default function TasksPage() {
   // Task detail / edit modal
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const [tRes, pRes, sRes] = await Promise.all([
-        fetch("/api/tasks?includeArchived=true", { signal }),
-        fetch("/api/entities?type=project", { signal }),
-        fetch("/api/entities?type=stakeholder", { signal }),
-      ]);
-      if (signal?.aborted) return;
-      if (tRes.ok) {
-        const d = await tRes.json();
-        setTasks(d.tasks || []);
-      }
-      if (pRes.ok) {
-        const d = await pRes.json();
-        setProjects(d.entities || []);
-      }
-      if (sRes.ok) {
-        const d = await sRes.json();
-        setStakeholders(d.entities || []);
-      }
-    } catch {
-      // Ignore aborted or transient network errors
-    }
-  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.all([
+      fetch("/api/tasks?includeArchived=true", { signal: controller.signal }),
+      fetch("/api/entities?type=project", { signal: controller.signal }),
+      fetch("/api/entities?type=stakeholder", { signal: controller.signal }),
+    ])
+      .then(async ([tRes, pRes, sRes]) => {
+        if (controller.signal.aborted) return;
+        if (tRes.ok) {
+          const d = await tRes.json();
+          setTasks(d.tasks || []);
+        }
+        if (pRes.ok) {
+          const d = await pRes.json();
+          setProjects(d.entities || []);
+        }
+        if (sRes.ok) {
+          const d = await sRes.json();
+          setStakeholders(d.entities || []);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [refreshTick]);
 
   const getTaskTeamsUrl = (task: TaskItem): string | null => {
     const stk = findStakeholderByName(stakeholders, task.assignee);
@@ -122,12 +123,6 @@ export default function TasksPage() {
       `Quick reminder on task: "${title}"${duePart}`
     );
   };
-
-  useEffect(() => {
-    const controller = new AbortController();
-    load(controller.signal);
-    return () => controller.abort();
-  }, [load, refreshTick]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -168,13 +163,21 @@ export default function TasksPage() {
         "title" | "project_id" | "priority" | "due_date" | "done" | "assignee"
       >
     >
-  ) => {
-    await fetch(`/api/tasks/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    triggerRefresh();
+  ): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/tasks/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) {
+        triggerRefresh();
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
   };
 
   const openEditTask = (t: TaskItem) => {
@@ -185,20 +188,24 @@ export default function TasksPage() {
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
     const patch: Partial<Pick<TaskItem, "priority" | "done">> =
-      col === "done"
-        ? { done: true }
-        : { done: false, priority: col };
+      col === "done" ? { done: true } : { done: false, priority: col };
     if (
       (col === "done" && task.done) ||
       (col !== "done" && !task.done && task.priority === col)
     ) {
       return;
     }
-    // Optimistic update for snappy drag-and-drop
+    const prevSnapshot = task;
     setTasks((prev) =>
       prev.map((t) => (t.id === taskId ? { ...t, ...patch } : t))
     );
-    await handleUpdateField(taskId, patch);
+    const ok = await handleUpdateField(taskId, patch);
+    if (!ok) {
+      // Rollback optimistic update on failure
+      setTasks((prev) =>
+        prev.map((t) => (t.id === taskId ? prevSnapshot : t))
+      );
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -551,33 +558,14 @@ export default function TasksPage() {
                               {t.project_title}
                             </Link>
                           )}
-                          <select
+                          <AssigneeSelect
                             value={t.assignee}
-                            onChange={(e) =>
-                              handleUpdateField(t.id, {
-                                assignee: e.target.value,
-                              })
+                            stakeholders={stakeholders}
+                            onChange={(assignee) =>
+                              void handleUpdateField(t.id, { assignee })
                             }
-                            aria-label="Task owner"
                             className="rounded border bg-[var(--bg-inset)] px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-400 max-w-[140px]"
-                          >
-                            <option value="">Unassigned</option>
-                            {stakeholders.map((s) => (
-                              <option key={s.id} value={s.title}>
-                                {s.title}
-                              </option>
-                            ))}
-                            {t.assignee &&
-                              !stakeholders.some(
-                                (s) =>
-                                  s.title.toLowerCase() ===
-                                  t.assignee.toLowerCase()
-                              ) && (
-                                <option value={t.assignee}>
-                                  {t.assignee}
-                                </option>
-                              )}
-                          </select>
+                          />
                           {(() => {
                             const teamsUrl = getTaskTeamsUrl(t);
                             return teamsUrl ? (
@@ -694,31 +682,13 @@ export default function TasksPage() {
                           {t.project_title}
                         </Link>
                       )}
-                      <select
+                      <AssigneeSelect
                         value={t.assignee}
-                        onChange={(e) =>
-                          handleUpdateField(t.id, {
-                            assignee: e.target.value,
-                          })
+                        stakeholders={stakeholders}
+                        onChange={(assignee) =>
+                          void handleUpdateField(t.id, { assignee })
                         }
-                        aria-label="Task owner"
-                        className="rounded border bg-[var(--bg-inset)] px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-400"
-                      >
-                        <option value="">Unassigned</option>
-                        {stakeholders.map((s) => (
-                          <option key={s.id} value={s.title}>
-                            {s.title}
-                          </option>
-                        ))}
-                        {t.assignee &&
-                          !stakeholders.some(
-                            (s) =>
-                              s.title.toLowerCase() ===
-                              t.assignee.toLowerCase()
-                          ) && (
-                            <option value={t.assignee}>{t.assignee}</option>
-                          )}
-                      </select>
+                      />
                       {(() => {
                         const teamsUrl = getTaskTeamsUrl(t);
                         return teamsUrl ? (

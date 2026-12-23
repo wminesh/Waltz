@@ -1,24 +1,66 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createEntity, listEntities } from "@/lib/db";
-import type { EntityType } from "@/lib/types";
+import {
+  isPlainObject,
+  jsonError,
+  parseEntityType,
+  parseHorizon,
+} from "@/lib/api-utils";
+import type { EntityMeta } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const type = (searchParams.get("type") || undefined) as EntityType | undefined;
-  const status = searchParams.get("status") || undefined;
-  const tag = searchParams.get("tag") || undefined;
+  try {
+    const { searchParams } = new URL(req.url);
+    const rawType = searchParams.get("type");
+    const type = rawType ? parseEntityType(rawType) : undefined;
+    if (rawType && !type) {
+      return NextResponse.json(
+        { error: `Invalid entity type "${rawType}".` },
+        { status: 400 }
+      );
+    }
+    const status = searchParams.get("status") || undefined;
+    const tag = searchParams.get("tag") || undefined;
 
-  const entities = listEntities({ type, status, tag });
-  return NextResponse.json({ entities });
+    const entities = listEntities({
+      type: type || undefined,
+      status,
+      tag,
+    });
+    return NextResponse.json({ entities });
+  } catch (err) {
+    return jsonError(err, "Failed to list entities", 500);
+  }
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const type = (body.type || "capture") as EntityType;
-    const meta = body.meta || {};
+    if (!isPlainObject(body)) {
+      return NextResponse.json(
+        { error: "Request body must be a JSON object." },
+        { status: 400 }
+      );
+    }
+
+    const type =
+      body.type !== undefined ? parseEntityType(body.type) : "capture";
+    if (!type) {
+      return NextResponse.json(
+        { error: `Invalid entity type "${String(body.type)}".` },
+        { status: 400 }
+      );
+    }
+
+    if (body.meta !== undefined && !isPlainObject(body.meta)) {
+      return NextResponse.json(
+        { error: "Entity metadata must be a JSON object." },
+        { status: 400 }
+      );
+    }
+    const meta = (body.meta || {}) as EntityMeta;
 
     if (
       type === "decision" &&
@@ -30,20 +72,26 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const horizon =
+      body.horizon !== undefined ? parseHorizon(body.horizon) : "";
+    if (horizon === null) {
+      return NextResponse.json(
+        { error: `Invalid horizon "${String(body.horizon)}".` },
+        { status: 400 }
+      );
+    }
+
     const entity = createEntity({
       type,
-      title: body.title || "Untitled",
-      body: body.body || "",
-      status: body.status,
-      horizon: body.horizon || "",
-      quarter: body.quarter || "",
+      title: typeof body.title === "string" ? body.title : "Untitled",
+      body: typeof body.body === "string" ? body.body : "",
+      status: typeof body.status === "string" ? body.status : undefined,
+      horizon,
+      quarter: typeof body.quarter === "string" ? body.quarter : "",
       meta,
     });
     return NextResponse.json({ entity }, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to create entity" },
-      { status: 400 }
-    );
+    return jsonError(err, "Failed to create entity", 400);
   }
 }

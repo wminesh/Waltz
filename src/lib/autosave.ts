@@ -38,8 +38,17 @@ export function writeAutosaveSnapshot(): {
   const json = JSON.stringify(payload, null, 2);
   const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
 
-  fs.writeFileSync(tmpPath, json, "utf8");
-  fs.renameSync(tmpPath, filePath);
+  try {
+    fs.writeFileSync(tmpPath, json, "utf8");
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup failure
+    }
+    throw err;
+  }
 
   const stat = fs.statSync(/*turbopackIgnore: true*/ filePath);
   return {
@@ -54,32 +63,24 @@ export function writeAutosaveSnapshot(): {
   };
 }
 
-export function readAutosaveSnapshot(): JsonImportPayload | null {
-  const filePath = getAutosaveFilePath();
-  if (!fs.existsSync(/*turbopackIgnore: true*/ filePath)) {
-    return null;
-  }
-  try {
-    const raw = fs.readFileSync(/*turbopackIgnore: true*/ filePath, "utf8");
-    const parsed = JSON.parse(raw) as JsonImportPayload;
-    if (!parsed || !Array.isArray(parsed.entities)) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-export function getAutosaveStatus(): AutosaveStatus {
+/**
+ * Reads and parses the autosave snapshot file once, returning both status metadata and payload.
+ */
+export function readAutosaveWithStatus(): {
+  status: AutosaveStatus;
+  payload: JsonImportPayload | null;
+} {
   const filePath = getAutosaveFilePath();
   if (!fs.existsSync(/*turbopackIgnore: true*/ filePath)) {
     return {
-      exists: false,
-      filePath,
-      savedAt: null,
-      sizeBytes: 0,
-      counts: null,
+      status: {
+        exists: false,
+        filePath,
+        savedAt: null,
+        sizeBytes: 0,
+        counts: null,
+      },
+      payload: null,
     };
   }
 
@@ -87,25 +88,52 @@ export function getAutosaveStatus(): AutosaveStatus {
     const stat = fs.statSync(/*turbopackIgnore: true*/ filePath);
     const raw = fs.readFileSync(/*turbopackIgnore: true*/ filePath, "utf8");
     const parsed = JSON.parse(raw) as ReturnType<typeof exportAllJson>;
+    if (!parsed || !Array.isArray(parsed.entities)) {
+      return {
+        status: {
+          exists: false,
+          filePath,
+          savedAt: null,
+          sizeBytes: 0,
+          counts: null,
+        },
+        payload: null,
+      };
+    }
+
     return {
-      exists: true,
-      filePath,
-      savedAt: parsed.exported_at || stat.mtime.toISOString(),
-      sizeBytes: stat.size,
-      counts: parsed.counts || {
-        entities: Array.isArray(parsed.entities) ? parsed.entities.length : 0,
-        tasks: Array.isArray(parsed.tasks) ? parsed.tasks.length : 0,
-        links: Array.isArray(parsed.links) ? parsed.links.length : 0,
-        tags: Array.isArray(parsed.tags) ? parsed.tags.length : 0,
+      status: {
+        exists: true,
+        filePath,
+        savedAt: parsed.exported_at || stat.mtime.toISOString(),
+        sizeBytes: stat.size,
+        counts: parsed.counts || {
+          entities: parsed.entities.length,
+          tasks: Array.isArray(parsed.tasks) ? parsed.tasks.length : 0,
+          links: Array.isArray(parsed.links) ? parsed.links.length : 0,
+          tags: Array.isArray(parsed.tags) ? parsed.tags.length : 0,
+        },
       },
+      payload: parsed,
     };
   } catch {
     return {
-      exists: false,
-      filePath,
-      savedAt: null,
-      sizeBytes: 0,
-      counts: null,
+      status: {
+        exists: false,
+        filePath,
+        savedAt: null,
+        sizeBytes: 0,
+        counts: null,
+      },
+      payload: null,
     };
   }
+}
+
+export function readAutosaveSnapshot(): JsonImportPayload | null {
+  return readAutosaveWithStatus().payload;
+}
+
+export function getAutosaveStatus(): AutosaveStatus {
+  return readAutosaveWithStatus().status;
 }

@@ -11,37 +11,54 @@ export interface GroupedProjectOption {
 /**
  * Returns projects ordered with top-level projects first, each followed
  * immediately by its child thin slices (`meta.parentProjectId`).
+ * Cycle-safe and handles multi-level nesting without dropping any project.
  */
 export function groupProjectsWithSlices(
   projects: Entity[]
 ): GroupedProjectOption[] {
   const byId = new Map(projects.map((p) => [p.id, p]));
-  const slicesByParent = new Map<string, Entity[]>();
+  const childrenByParent = new Map<string, Entity[]>();
   const topLevel: Entity[] = [];
 
   for (const p of projects) {
     const parentId = p.meta.parentProjectId;
     if (parentId && byId.has(parentId) && parentId !== p.id) {
-      const list = slicesByParent.get(parentId) || [];
+      const list = childrenByParent.get(parentId) || [];
       list.push(p);
-      slicesByParent.set(parentId, list);
+      childrenByParent.set(parentId, list);
     } else {
       topLevel.push(p);
     }
   }
 
   const out: GroupedProjectOption[] = [];
-  for (const parent of topLevel) {
-    out.push({ project: parent, isSlice: false });
-    const slices = slicesByParent.get(parent.id) || [];
-    for (const slice of slices) {
-      out.push({
-        project: slice,
-        isSlice: true,
-        parentTitle: parent.title,
-      });
+  const visited = new Set<string>();
+
+  const appendTree = (
+    proj: Entity,
+    isSlice: boolean,
+    parentTitle?: string
+  ) => {
+    if (visited.has(proj.id)) return;
+    visited.add(proj.id);
+    out.push({ project: proj, isSlice, parentTitle });
+    const children = childrenByParent.get(proj.id) || [];
+    for (const child of children) {
+      appendTree(child, true, proj.title);
+    }
+  };
+
+  for (const root of topLevel) {
+    appendTree(root, false);
+  }
+
+  // Fallback for any disconnected cycles so no project is ever dropped
+  for (const p of projects) {
+    if (!visited.has(p.id)) {
+      appendTree(p, false);
     }
   }
+
   return out;
 }
 
@@ -49,7 +66,7 @@ export function groupProjectsWithSlices(
  * Matches an item's `projectId` against the selected filter value:
  * - `""` matches everything
  * - `"__none__"` matches items without a project
- * - A parent project ID matches items linked to that parent OR any of its slices
+ * - A parent project ID matches items linked to that parent OR any descendant slice
  * - A slice project ID matches items linked specifically to that slice
  */
 export function matchesProjectFilter(
@@ -64,6 +81,17 @@ export function matchesProjectFilter(
   if (!itemProjectId) return false;
   if (itemProjectId === filterValue) return true;
 
-  const itemProj = projects.find((p) => p.id === itemProjectId);
-  return itemProj?.meta.parentProjectId === filterValue;
+  const byId = new Map(projects.map((p) => [p.id, p]));
+  const seen = new Set<string>([itemProjectId]);
+  let current = byId.get(itemProjectId);
+
+  while (current?.meta.parentProjectId) {
+    const parentId = current.meta.parentProjectId;
+    if (parentId === filterValue) return true;
+    if (seen.has(parentId)) break;
+    seen.add(parentId);
+    current = byId.get(parentId);
+  }
+
+  return false;
 }

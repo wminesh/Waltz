@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useApp } from "@/components/ThemeProvider";
+import { useModals, useWorkspace } from "@/components/ThemeProvider";
 import { WikiEditor } from "@/components/WikiEditor";
 import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
 import { matchesProjectFilter } from "@/lib/project-filter";
@@ -11,7 +11,8 @@ import type { Entity } from "@/lib/types";
 import { CalendarDays, ClipboardPaste, Plus } from "lucide-react";
 
 export default function MeetingsPage() {
-  const { refreshTick, triggerRefresh, setImportMeetingOpen } = useApp();
+  const { refreshTick, triggerRefresh } = useWorkspace();
+  const { setImportMeetingOpen } = useModals();
   const router = useRouter();
   const [meetings, setMeetings] = useState<Entity[]>([]);
   const [projects, setProjects] = useState<Entity[]>([]);
@@ -27,31 +28,26 @@ export default function MeetingsPage() {
   const [blockersText, setBlockersText] = useState("");
   const [body, setBody] = useState("- [ ] ");
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const [mRes, pRes] = await Promise.all([
-        fetch("/api/entities?type=meeting", { signal }),
-        fetch("/api/entities?type=project", { signal }),
-      ]);
-      if (signal?.aborted) return;
-      if (mRes.ok) {
-        const d = await mRes.json();
-        setMeetings(d.entities || []);
-      }
-      if (pRes.ok) {
-        const d = await pRes.json();
-        setProjects(d.entities || []);
-      }
-    } catch {
-      // Ignore aborted or transient network errors
-    }
-  }, []);
-
   useEffect(() => {
     const controller = new AbortController();
-    load(controller.signal);
+    Promise.all([
+      fetch("/api/entities?type=meeting", { signal: controller.signal }),
+      fetch("/api/entities?type=project", { signal: controller.signal }),
+    ])
+      .then(async ([mRes, pRes]) => {
+        if (controller.signal.aborted) return;
+        if (mRes.ok) {
+          const d = await mRes.json();
+          setMeetings(d.entities || []);
+        }
+        if (pRes.ok) {
+          const d = await pRes.json();
+          setProjects(d.entities || []);
+        }
+      })
+      .catch(() => {});
     return () => controller.abort();
-  }, [load, refreshTick]);
+  }, [refreshTick]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,6 +95,10 @@ export default function MeetingsPage() {
     }
   };
 
+  const visibleMeetings = meetings.filter((m) =>
+    matchesProjectFilter(m.meta.projectId, projectFilter, projects)
+  );
+
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       <div className="flex items-end justify-between gap-4 border-b pb-4 flex-wrap">
@@ -109,7 +109,7 @@ export default function MeetingsPage() {
               Meetings
             </h1>
             <span className="font-mono tabular-nums text-[11px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-inset)] border text-[var(--text-secondary)]">
-              {meetings.length}
+              {visibleMeetings.length}
             </span>
           </div>
           <p className="text-xs text-[var(--text-muted)] mt-1">
@@ -242,11 +242,12 @@ export default function MeetingsPage() {
       </div>
 
       <div className="space-y-2.5">
-        {meetings
-          .filter((m) =>
-            matchesProjectFilter(m.meta.projectId, projectFilter, projects)
-          )
-          .map((m) => (
+        {visibleMeetings.length === 0 ? (
+          <div className="rounded-lg border border-dashed bg-[var(--bg-card)]/50 p-8 text-center text-xs text-[var(--text-muted)]">
+            No meetings match this filter.
+          </div>
+        ) : (
+          visibleMeetings.map((m) => (
           <Link
             key={m.id}
             href={`/entity/${m.id}`}
@@ -278,7 +279,8 @@ export default function MeetingsPage() {
               {m.body.replace(/[#*`]/g, "").slice(0, 180)}
             </p>
           </Link>
-        ))}
+        ))
+        )}
       </div>
     </div>
   );

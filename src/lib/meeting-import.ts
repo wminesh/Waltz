@@ -285,19 +285,21 @@ export function commitMeetingImport(
 
     let createdStakeholders = 0;
     const stakeholderNamesToCreate = input.createStakeholders ?? [];
+    const existingStakeholderTitles = new Set(
+      listEntities({ type: "stakeholder" }).map((s) => s.title.toLowerCase())
+    );
     for (const name of stakeholderNamesToCreate) {
       const clean = name.trim();
       if (!clean) continue;
-      const already = listEntities({ type: "stakeholder" }).some(
-        (s) => s.title.toLowerCase() === clean.toLowerCase()
-      );
-      if (!already) {
+      const key = clean.toLowerCase();
+      if (!existingStakeholderTitles.has(key)) {
         createEntity({
           type: "stakeholder",
           title: clean,
           meta: {},
           body: "",
         });
+        existingStakeholderTitles.add(key);
         createdStakeholders++;
       }
     }
@@ -306,6 +308,7 @@ export function commitMeetingImport(
     let decisionsCreated = 0;
     let decisionsUpdated = 0;
     const allDecisions = listEntities({ type: "decision" });
+    const newlyCreatedDecisionIds: string[] = [];
 
     for (const dec of selectedDecisions) {
       const existingDecision = input.updateMeetingId
@@ -348,6 +351,7 @@ export function commitMeetingImport(
           meta: {
             date: finalDate,
             projectId: finalProjectId,
+            meetingId: input.updateMeetingId || undefined,
             externalId: dec.id,
             decision: dec.title.replace(/^[A-Z]+-\d+:\s*/i, ""),
             context: contextParts.join("\n"),
@@ -355,11 +359,8 @@ export function commitMeetingImport(
           },
           body: "",
         });
-        // We'll attach meetingId after meeting is created if new
-        if (input.updateMeetingId) {
-          updateEntity(created.id, {
-            meta: { meetingId: input.updateMeetingId },
-          });
+        if (!input.updateMeetingId) {
+          newlyCreatedDecisionIds.push(created.id);
         }
         decisionsCreated++;
         allDecisions.push(created);
@@ -411,17 +412,9 @@ export function commitMeetingImport(
         meta: meetingMeta,
       });
 
-      // Attach meetingId to newly created decisions
-      for (const dec of selectedDecisions) {
-        const match = allDecisions.find(
-          (d) =>
-            !d.meta.meetingId &&
-            d.meta.externalId === dec.id &&
-            d.title === dec.title
-        );
-        if (match) {
-          updateEntity(match.id, { meta: { meetingId: meeting.id } });
-        }
+      // Attach meetingId explicitly to the decisions created during this import
+      for (const decId of newlyCreatedDecisionIds) {
+        updateEntity(decId, { meta: { meetingId: meeting.id } });
       }
     }
 
@@ -429,9 +422,10 @@ export function commitMeetingImport(
     reindexEntity(db, meeting.id);
 
     // Enrich synced tasks with exact assignee, due_date, and project_id
-    const syncedTasks = listTasks().filter(
-      (t) => t.source_entity_id === meeting.id
-    );
+    const syncedTasks = listTasks({
+      source_entity_id: meeting.id,
+      includeArchived: true,
+    });
     let tasksSynced = 0;
     for (const task of syncedTasks) {
       const matchedAction = selectedActions.find((a) =>

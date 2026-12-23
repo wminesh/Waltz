@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useApp } from "./ThemeProvider";
+import { useModals, useWorkspace } from "./ThemeProvider";
 import type { DecisionStatus } from "@/lib/types";
 import type { ImportPreview } from "@/lib/meeting-import";
 import type {
@@ -31,8 +31,8 @@ export function ImportMeetingModal() {
     importMeetingProjectId,
     importMeetingInitialText,
     setImportMeetingInitialText,
-    triggerRefresh,
-  } = useApp();
+  } = useModals();
+  const { triggerRefresh } = useWorkspace();
   const router = useRouter();
 
   const [step, setStep] = useState<"paste" | "preview">("paste");
@@ -52,7 +52,7 @@ export function ImportMeetingModal() {
   const [decisions, setDecisions] = useState<EditableDecision[]>([]);
   const [actionItems, setActionItems] = useState<EditableAction[]>([]);
 
-  const closeModal = () => {
+  const closeModal = useCallback(() => {
     setImportMeetingOpen(false);
     setStep("paste");
     setRawText("");
@@ -63,38 +63,21 @@ export function ImportMeetingModal() {
     setNewProjectTitle("");
     setError("");
     setLoading(false);
-  };
+  }, [setImportMeetingOpen]);
 
   useEffect(() => {
+    if (!importMeetingOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && importMeetingOpen) {
+      if (e.key === "Escape") {
         closeModal();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, [importMeetingOpen, closeModal]);
 
-  const runParse = async (textToParse: string) => {
-    if (!textToParse.trim()) return;
-    setLoading(true);
-    setTitle("");
-    setDate("");
-    setProjectId("");
-    setNewProjectTitle("");
-    setError("");
-    try {
-      const res = await fetch("/api/meetings/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "preview", text: textToParse }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Failed to parse meeting report");
-        return;
-      }
-      const p: ImportPreview = data.preview;
+  const applyPreview = useCallback(
+    (p: ImportPreview) => {
       setPreview(p);
       setTitle(p.report.title);
       setDate(p.report.date || new Date().toISOString().slice(0, 10));
@@ -107,34 +90,67 @@ export function ImportMeetingModal() {
       setDecisions(p.report.decisions.map((d) => ({ ...d, include: true })));
       setActionItems(p.report.actionItems.map((a) => ({ ...a, include: true })));
       setStep("preview");
-    } catch {
-      setError("Network error while parsing report");
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [importMeetingProjectId]
+  );
+
+  const runParse = useCallback(
+    async (textToParse: string, signal?: AbortSignal) => {
+      if (!textToParse.trim()) return;
+      setLoading(true);
+      setError("");
+      try {
+        const res = await fetch("/api/meetings/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "preview", text: textToParse }),
+          signal,
+        });
+        const data = await res.json();
+        if (signal?.aborted) return;
+        if (!res.ok) {
+          setError(data.error || "Failed to parse meeting report");
+          return;
+        }
+        applyPreview(data.preview as ImportPreview);
+      } catch {
+        if (!signal?.aborted) {
+          setError("Network error while parsing report");
+        }
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [applyPreview]
+  );
 
   useEffect(() => {
-    if (importMeetingOpen && importMeetingInitialText) {
-      const text = importMeetingInitialText;
+    if (!importMeetingOpen || !importMeetingInitialText) return;
+    const controller = new AbortController();
+    const text = importMeetingInitialText;
+    const timer = window.setTimeout(() => {
       setImportMeetingInitialText(null);
       setRawText(text);
-      void runParse(text);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [importMeetingOpen, importMeetingInitialText]);
+      void runParse(text, controller.signal);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    importMeetingOpen,
+    importMeetingInitialText,
+    setImportMeetingInitialText,
+    runParse,
+  ]);
 
   if (!importMeetingOpen) return null;
 
-  const handleParse = () => runParse(rawText);
+  const handleParse = () => void runParse(rawText);
 
   const handleCommit = async () => {
     if (!preview) return;
     setLoading(true);
-    setTitle("");
-    setDate("");
-    setProjectId("");
-    setNewProjectTitle("");
     setError("");
     try {
       const res = await fetch("/api/meetings/import", {

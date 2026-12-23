@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useApp } from "@/components/ThemeProvider";
+import { useWorkspace } from "@/components/ThemeProvider";
 import { StatusBadge } from "@/components/EntityBadge";
 import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
 import { matchesProjectFilter } from "@/lib/project-filter";
@@ -17,7 +17,7 @@ const HORIZONS: Array<{ key: ProjectHorizon; label: string; desc: string }> = [
 ];
 
 export default function RoadmapPage() {
-  const { refreshTick, triggerRefresh } = useApp();
+  const { refreshTick, triggerRefresh } = useWorkspace();
   const [projects, setProjects] = useState<Entity[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -25,20 +25,23 @@ export default function RoadmapPage() {
   const [projectFilter, setProjectFilter] = useState("");
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     Promise.all([
-      fetch("/api/entities?type=project").then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/tasks").then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/entities?type=project", { signal: controller.signal }).then(
+        (r) => (r.ok ? r.json() : null)
+      ),
+      // Include archived completed tasks so project progress bars don't drop after 5 days
+      fetch("/api/tasks?includeArchived=true", {
+        signal: controller.signal,
+      }).then((r) => (r.ok ? r.json() : null)),
     ])
       .then(([pData, tData]) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (pData) setProjects(pData.entities || []);
         if (tData) setTasks(tData.tasks || []);
       })
       .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [refreshTick]);
 
   const moveProject = async (
@@ -46,37 +49,59 @@ export default function RoadmapPage() {
     horizon: ProjectHorizon,
     quarter: string
   ) => {
+    const prevSnapshot = projects;
     setProjects((prev) =>
       prev.map((p) => (p.id === id ? { ...p, horizon, quarter } : p))
     );
-    await fetch(`/api/entities/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ horizon, quarter }),
-    });
-    triggerRefresh();
+    try {
+      const res = await fetch(`/api/entities/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ horizon, quarter }),
+      });
+      if (res.ok) {
+        triggerRefresh();
+      } else {
+        setProjects(prevSnapshot);
+      }
+    } catch {
+      setProjects(prevSnapshot);
+    }
   };
 
-  const filtered = projects.filter((p) => {
-    if (statusFilter && p.status !== statusFilter) return false;
-    if (projectFilter && !matchesProjectFilter(p.id, projectFilter, projects)) {
-      return false;
-    }
-    return true;
-  });
-  const quarters = buildRoadmapQuarters(projects);
+  const projectsById = useMemo(
+    () => new Map(projects.map((p) => [p.id, p])),
+    [projects]
+  );
 
-  const taskStatsByProject = new Map<
-    string,
-    { total: number; done: number }
-  >();
-  for (const t of tasks) {
-    if (!t.project_id) continue;
-    const prev = taskStatsByProject.get(t.project_id) || { total: 0, done: 0 };
-    prev.total += 1;
-    if (t.done) prev.done += 1;
-    taskStatsByProject.set(t.project_id, prev);
-  }
+  const filtered = useMemo(
+    () =>
+      projects.filter((p) => {
+        if (statusFilter && p.status !== statusFilter) return false;
+        if (
+          projectFilter &&
+          !matchesProjectFilter(p.id, projectFilter, projects)
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    [projects, statusFilter, projectFilter]
+  );
+
+  const quarters = useMemo(() => buildRoadmapQuarters(projects), [projects]);
+
+  const taskStatsByProject = useMemo(() => {
+    const map = new Map<string, { total: number; done: number }>();
+    for (const t of tasks) {
+      if (!t.project_id) continue;
+      const prev = map.get(t.project_id) || { total: 0, done: 0 };
+      prev.total += 1;
+      if (t.done) prev.done += 1;
+      map.set(t.project_id, prev);
+    }
+    return map;
+  }, [tasks]);
 
   return (
     <div className="space-y-6">
@@ -89,8 +114,8 @@ export default function RoadmapPage() {
             </h1>
           </div>
           <p className="text-xs text-[var(--text-muted)] mt-1">
-            Now / Next / Later swimlanes across Quarterly columns. Drag &amp; drop
-            project cards to reprioritize.
+            Now / Next / Later swimlanes across Quarterly columns. Drag &amp;
+            drop project cards to reprioritize.
           </p>
         </div>
 
@@ -119,7 +144,6 @@ export default function RoadmapPage() {
       {/* 2D Matrix */}
       <div className="overflow-x-auto pb-4">
         <div className="min-w-[960px] rounded-lg border bg-[var(--bg-card)] shadow-[var(--shadow-sm)] overflow-hidden">
-          {/* Column Headers */}
           <div
             className="grid border-b bg-[var(--bg-inset)]"
             style={{
@@ -139,7 +163,6 @@ export default function RoadmapPage() {
             ))}
           </div>
 
-          {/* Swimlanes */}
           {HORIZONS.map((h) => (
             <div
               key={h.key}
@@ -171,7 +194,7 @@ export default function RoadmapPage() {
                     onDrop={(e) => {
                       e.preventDefault();
                       if (draggingId) {
-                        moveProject(draggingId, h.key, q);
+                        void moveProject(draggingId, h.key, q);
                         setDraggingId(null);
                       }
                     }}
@@ -179,12 +202,11 @@ export default function RoadmapPage() {
                   >
                     {cellProjects.map((p) => {
                       const parent = p.meta.parentProjectId
-                        ? projects.find((pr) => pr.id === p.meta.parentProjectId)
+                        ? projectsById.get(p.meta.parentProjectId)
                         : undefined;
                       const stats = taskStatsByProject.get(p.id);
-                      const blockerCount = p.meta.blockers?.filter((b) =>
-                        b.trim()
-                      ).length || 0;
+                      const blockerCount =
+                        p.meta.blockers?.filter((b) => b.trim()).length || 0;
                       const pct =
                         stats && stats.total > 0
                           ? Math.round((stats.done / stats.total) * 100)

@@ -189,10 +189,17 @@ function parsePipeTable(lines: string[]): string[][] | null {
   const tableLines = lines.filter((l) => l.startsWith("|") && l.includes("|"));
   if (tableLines.length < 2) return null;
 
+  const PIPE_TOKEN = "\u0000PIPE\u0000";
   const rows: string[][] = [];
   for (const line of tableLines) {
-    const stripped = line.replace(/^\|/, "").replace(/\|$/, "");
-    const cells = stripped.split("|").map((c) => c.trim());
+    // Protect pipes inside [[Title|Alias]] wiki-links and escaped \|
+    const protectedLine = line
+      .replace(/\\\|/g, PIPE_TOKEN)
+      .replace(/\[\[([^[\]]+)\]\]/g, (m) => m.replace(/\|/g, PIPE_TOKEN));
+    const stripped = protectedLine.replace(/^\|/, "").replace(/\|$/, "");
+    const cells = stripped
+      .split("|")
+      .map((c) => c.replaceAll(PIPE_TOKEN, "|").trim());
     // Skip markdown separator rows like | --- | --- |
     if (cells.every((c) => /^:?-{2,}:?$/.test(c) || c === "")) continue;
     rows.push(cells);
@@ -301,9 +308,18 @@ function normalizeDate(raw: string): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
     return trimmed;
   }
+  // Extract leading ISO date if followed by time/timezone (e.g. "2026-12-23 14:00 ET")
+  const isoPrefix = /^(\d{4}-\d{2}-\d{2})\b/.exec(trimmed);
+  if (isoPrefix) {
+    return isoPrefix[1];
+  }
   const parsed = new Date(trimmed);
   if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toISOString().slice(0, 10);
+    // Format using local calendar year/month/day to avoid UTC timezone off-by-one shifts
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, "0");
+    const d = String(parsed.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
   }
   return "";
 }
@@ -724,7 +740,7 @@ export function parseMeetingReport(rawText: string): ParsedMeetingReport {
       headerKeywords: ["Option"],
     });
     for (const [option, pros, cons, constraints] of rows) {
-      if (option && !/specific extraction technology/i.test(option)) {
+      if (option) {
         optionsDiscussed.push({ option, pros, cons, constraints });
       }
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { EntityBriefing } from "@/lib/types";
 import { EntityTypeBadge, StatusBadge } from "./EntityBadge";
@@ -23,42 +23,69 @@ export function BriefingDrawer({
   onClose: () => void;
 }) {
   const [briefing, setBriefing] = useState<EntityBriefing | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loadedEntityId, setLoadedEntityId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loading = Boolean(entityId) && loadedEntityId !== entityId;
+  const activeBriefing =
+    entityId && loadedEntityId === entityId ? briefing : null;
 
   useEffect(() => {
-    if (!entityId) {
-      setBriefing(null);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    fetch(`/api/graph/briefing?id=${encodeURIComponent(entityId)}`)
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!entityId) return;
+    const controller = new AbortController();
+    fetch(`/api/graph/briefing?id=${encodeURIComponent(entityId)}`, {
+      signal: controller.signal,
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setBriefing(data?.briefing || null);
+          setLoadedEntityId(entityId);
         }
       })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setBriefing(null);
+          setLoadedEntityId(entityId);
+        }
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [entityId]);
+
+  useEffect(() => {
+    if (!entityId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [entityId, onClose]);
 
   if (!entityId) return null;
 
   const handleCopy = async () => {
-    if (!briefing) return;
-    await navigator.clipboard.writeText(briefing.markdown);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    if (!activeBriefing) return;
+    try {
+      await navigator.clipboard.writeText(activeBriefing.markdown);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard API unavailable
+    }
   };
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[1px]"
       onClick={onClose}
     >
@@ -70,11 +97,13 @@ export function BriefingDrawer({
           <div className="flex items-center gap-2 min-w-0">
             <FileText className="w-4 h-4 text-indigo-500 shrink-0" />
             <h2 className="text-sm font-semibold truncate">
-              {briefing ? `Briefing: ${briefing.entity.title}` : "Briefing"}
+              {activeBriefing
+                ? `Briefing: ${activeBriefing.entity.title}`
+                : "Briefing"}
             </h2>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {briefing && (
+            {activeBriefing && (
               <button
                 type="button"
                 onClick={handleCopy}
@@ -106,30 +135,32 @@ export function BriefingDrawer({
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
           {loading && (
-            <p className="text-[var(--text-muted)]">Gathering 1–2 hop context…</p>
+            <p className="text-[var(--text-muted)]">
+              Gathering 1–2 hop context…
+            </p>
           )}
 
-          {!loading && !briefing && (
+          {!loading && !activeBriefing && (
             <p className="text-[var(--text-muted)]">
               Could not load briefing for this item.
             </p>
           )}
 
-          {!loading && briefing && (
+          {!loading && activeBriefing && (
             <>
               <div className="flex items-center gap-2 flex-wrap">
-                <EntityTypeBadge type={briefing.entity.type} />
-                {briefing.entity.status && (
-                  <StatusBadge status={briefing.entity.status} />
+                <EntityTypeBadge type={activeBriefing.entity.type} />
+                {activeBriefing.entity.status && (
+                  <StatusBadge status={activeBriefing.entity.status} />
                 )}
-                {briefing.entity.meta.role && (
+                {activeBriefing.entity.meta.role && (
                   <span className="text-[var(--text-muted)]">
-                    {briefing.entity.meta.role}
+                    {activeBriefing.entity.meta.role}
                   </span>
                 )}
-                {briefing.entity.meta.date && (
+                {activeBriefing.entity.meta.date && (
                   <span className="text-[var(--text-muted)]">
-                    {briefing.entity.meta.date}
+                    {activeBriefing.entity.meta.date}
                   </span>
                 )}
               </div>
@@ -137,13 +168,13 @@ export function BriefingDrawer({
               <section className="space-y-2">
                 <h3 className="font-semibold uppercase tracking-wider text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
                   <FolderKanban className="w-3.5 h-3.5" />
-                  Linked Projects ({briefing.projects.length})
+                  Linked Projects ({activeBriefing.projects.length})
                 </h3>
-                {briefing.projects.length === 0 ? (
+                {activeBriefing.projects.length === 0 ? (
                   <p className="text-[var(--text-muted)]">No linked projects.</p>
                 ) : (
                   <div className="space-y-1.5">
-                    {briefing.projects.map((p) => (
+                    {activeBriefing.projects.map((p) => (
                       <Link
                         key={p.id}
                         href={`/entity/${p.id}`}
@@ -170,13 +201,15 @@ export function BriefingDrawer({
               <section className="space-y-2">
                 <h3 className="font-semibold uppercase tracking-wider text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
                   <Scale className="w-3.5 h-3.5" />
-                  Decisions ({briefing.decisions.length})
+                  Decisions ({activeBriefing.decisions.length})
                 </h3>
-                {briefing.decisions.length === 0 ? (
-                  <p className="text-[var(--text-muted)]">No linked decisions.</p>
+                {activeBriefing.decisions.length === 0 ? (
+                  <p className="text-[var(--text-muted)]">
+                    No linked decisions.
+                  </p>
                 ) : (
                   <div className="space-y-1.5">
-                    {briefing.decisions.map((d) => (
+                    {activeBriefing.decisions.map((d) => (
                       <Link
                         key={d.id}
                         href={`/entity/${d.id}`}
@@ -196,13 +229,13 @@ export function BriefingDrawer({
               <section className="space-y-2">
                 <h3 className="font-semibold uppercase tracking-wider text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
                   <CheckSquare className="w-3.5 h-3.5" />
-                  Open Tasks ({briefing.openTasks.length})
+                  Open Tasks ({activeBriefing.openTasks.length})
                 </h3>
-                {briefing.openTasks.length === 0 ? (
+                {activeBriefing.openTasks.length === 0 ? (
                   <p className="text-[var(--text-muted)]">No open tasks.</p>
                 ) : (
                   <div className="space-y-1.5">
-                    {briefing.openTasks.map((t) => (
+                    {activeBriefing.openTasks.map((t) => (
                       <div
                         key={t.id}
                         className="rounded-lg border bg-[var(--bg-card)] px-3 py-2 space-y-1"
@@ -225,13 +258,13 @@ export function BriefingDrawer({
               <section className="space-y-2">
                 <h3 className="font-semibold uppercase tracking-wider text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5" />
-                  Recent Meetings ({briefing.recentMeetings.length})
+                  Recent Meetings ({activeBriefing.recentMeetings.length})
                 </h3>
-                {briefing.recentMeetings.length === 0 ? (
+                {activeBriefing.recentMeetings.length === 0 ? (
                   <p className="text-[var(--text-muted)]">No recent meetings.</p>
                 ) : (
                   <div className="space-y-1.5">
-                    {briefing.recentMeetings.map((m) => (
+                    {activeBriefing.recentMeetings.map((m) => (
                       <Link
                         key={m.id}
                         href={`/entity/${m.id}`}

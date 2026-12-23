@@ -14,11 +14,11 @@ export function buildTeamsChatUrl(
   if (/^https?:\/\//i.test(trimmed)) {
     try {
       const url = new URL(trimmed);
-      if (
-        message &&
-        url.hostname.toLowerCase().includes("teams.microsoft.com") &&
-        !url.searchParams.has("message")
-      ) {
+      const host = url.hostname.toLowerCase();
+      const isTeamsHost =
+        host === "teams.microsoft.com" ||
+        host.endsWith(".teams.microsoft.com");
+      if (message && isTeamsHost && !url.searchParams.has("message")) {
         url.searchParams.set("message", message);
       }
       return url.toString();
