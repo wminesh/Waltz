@@ -51,7 +51,7 @@ export default function MeetingsPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || !projectId) return;
     const attendeeList = attendees
       .split(",")
       .map((s) => s.trim())
@@ -167,11 +167,14 @@ export default function MeetingsPage() {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <select
+                required
                 value={projectId}
                 onChange={(e) => setProjectId(e.target.value)}
                 className="rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
               >
-                <option value="">Link to Project (optional)</option>
+                <option value="" disabled>
+                  Link to Project *
+                </option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.title}

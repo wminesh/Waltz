@@ -28,7 +28,9 @@ import { toggleCheckboxLine } from "@/lib/parser";
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRightLeft,
   Check,
+  CheckSquare,
   ClipboardList,
   ClipboardPaste,
   Edit3,
@@ -144,6 +146,11 @@ export default function EntityDetailPage() {
     [allEntities]
   );
 
+  const meetings = useMemo(
+    () => allEntities.filter((e) => e.type === "meeting"),
+    [allEntities]
+  );
+
   const projectSlices = useMemo(() => {
     if (!entity || entity.type !== "project") return [];
     return projects.filter((p) => p.meta.parentProjectId === entity.id);
@@ -167,6 +174,33 @@ export default function EntityDetailPage() {
     );
   }, [allEntities, backlinks, entity]);
 
+  const linkedMeetings = useMemo(() => {
+    const bySourceId = new Map<string, EntityLink>();
+    for (const b of backlinks) {
+      if (b.source_type === "meeting") {
+        bySourceId.set(b.source_id, b);
+      }
+    }
+    if (entity?.type === "project") {
+      for (const m of meetings) {
+        if (m.meta.projectId === entity.id && !bySourceId.has(m.id)) {
+          bySourceId.set(m.id, {
+            source_id: m.id,
+            source_title: m.title,
+            source_type: "meeting",
+            source_updated_at: m.updated_at,
+            target_id: entity.id,
+            target_title: entity.title,
+            context_snippet: m.meta.date
+              ? `Date: ${m.meta.date}`
+              : "Linked project",
+          });
+        }
+      }
+    }
+    return Array.from(bySourceId.values());
+  }, [backlinks, entity, meetings]);
+
   const showSavedFlash = () => {
     setSavedToast(true);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -189,11 +223,20 @@ export default function EntityDetailPage() {
         quarter,
         meta,
       };
-      const res = await fetch(`/api/entities/${entity.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      let res: Response;
+      try {
+        res = await fetch(`/api/entities/${entity.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } catch (err) {
+        const detail =
+          err instanceof Error && err.message ? ` (${err.message})` : "";
+        setSaveError(`Network error while saving changes${detail}.`);
+        return;
+      }
+
       if (res.ok) {
         showSavedFlash();
         if (!options?.keepEditing) {
@@ -202,10 +245,16 @@ export default function EntityDetailPage() {
         triggerRefresh();
       } else {
         const err = await res.json().catch(() => null);
-        setSaveError(err?.error || "Failed to save changes.");
+        setSaveError(
+          err?.error || `Failed to save changes (HTTP ${res.status}).`
+        );
       }
-    } catch {
-      setSaveError("Network error while saving changes.");
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : "Unexpected error while saving changes."
+      );
     } finally {
       setSaving(false);
     }
@@ -227,6 +276,7 @@ export default function EntityDetailPage() {
     if (!entity) return;
     const deletedId = entity.id;
     const deletedTitle = entity.title;
+    const deletedType = entity.type;
     const res = await fetch(`/api/entities/${deletedId}`, {
       method: "DELETE",
     });
@@ -241,7 +291,35 @@ export default function EntityDetailPage() {
         triggerRefresh();
         router.push(`/entity/${deletedId}`);
       });
-      router.push("/");
+
+      const fallbackByType: Record<Entity["type"], string> = {
+        project: "/projects",
+        meeting: "/meetings",
+        decision: "/decisions",
+        stakeholder: "/stakeholders",
+        capture: "/",
+        note: "/",
+      };
+      const isExternalReferrer =
+        typeof document !== "undefined" &&
+        document.referrer !== "" &&
+        (() => {
+          try {
+            return new URL(document.referrer).origin !== window.location.origin;
+          } catch {
+            return true;
+          }
+        })();
+
+      if (
+        typeof window !== "undefined" &&
+        window.history.length > 1 &&
+        !isExternalReferrer
+      ) {
+        router.back();
+      } else {
+        router.push(fallbackByType[deletedType] || "/");
+      }
     }
   };
 
@@ -285,7 +363,6 @@ export default function EntityDetailPage() {
     );
   }
 
-  const linkedMeetings = backlinks.filter((b) => b.source_type === "meeting");
   const linkedDecisions = backlinks.filter((b) => b.source_type === "decision");
   const linkedProjects = backlinks.filter((b) => b.source_type === "project");
   const otherMentions = backlinks.filter(
@@ -342,6 +419,71 @@ export default function EntityDetailPage() {
               >
                 <Mail className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                 Email
+              </button>
+            </>
+          )}
+          {(entity.type === "capture" || entity.type === "note") && (
+            <>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await fetch("/api/tasks", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      title: entity.title,
+                      source_entity_id: entity.id,
+                    }),
+                  });
+                  if (res.ok) {
+                    showSavedFlash();
+                    triggerRefresh();
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-colors"
+              >
+                <CheckSquare className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                Add Task
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const taskRes = await fetch("/api/tasks", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      title: entity.title,
+                    }),
+                  });
+                  if (!taskRes.ok) return;
+                  const delRes = await fetch(`/api/entities/${entity.id}`, {
+                    method: "DELETE",
+                  });
+                  if (delRes.ok) {
+                    const deletedId = entity.id;
+                    const deletedTitle = entity.title;
+                    triggerRefresh();
+                    showUndoToast(
+                      `Converted "${deletedTitle}" to task & moved to Trash`,
+                      async () => {
+                        await fetch("/api/trash", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            id: deletedId,
+                            action: "restore",
+                          }),
+                        });
+                        triggerRefresh();
+                      }
+                    );
+                    router.push("/tasks");
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-colors"
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                Convert to Task
               </button>
             </>
           )}
@@ -461,7 +603,9 @@ export default function EntityDetailPage() {
           quarter={quarter}
           tasks={tasks}
           projectSlices={projectSlices}
+          projects={projects}
           stakeholders={stakeholders}
+          allMeetings={meetings}
           backlinks={backlinks}
           linkedDecisions={linkedDecisions}
           linkedMeetings={linkedMeetings}

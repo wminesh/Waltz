@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
+import { SearchableCombobox } from "./SearchableCombobox";
 import type { Entity } from "@/lib/types";
 
 interface AssigneeSelectProps {
@@ -12,8 +13,10 @@ interface AssigneeSelectProps {
 }
 
 /**
- * Shared stakeholder/assignee selector that resolves case-insensitive matches
- * to the canonical stakeholder title so `<select>` never falls back to "Unassigned".
+ * Searchable typeahead stakeholder/assignee selector.
+ * - Sorts existing stakeholders alphabetically.
+ * - Resolves case-insensitive matches to the canonical stakeholder title.
+ * - Restricts selections to existing stakeholders (plus "Unassigned").
  */
 export function AssigneeSelect({
   value,
@@ -22,35 +25,39 @@ export function AssigneeSelect({
   ariaLabel = "Task owner",
   className = "rounded border bg-[var(--bg-inset)] px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-400",
 }: AssigneeSelectProps) {
-  const { canonicalValue, hasUnmatchedValue } = useMemo(() => {
+  const { canonicalValue, options } = useMemo(() => {
+    const sorted = [...stakeholders].sort((a, b) =>
+      a.title.localeCompare(b.title, undefined, { sensitivity: "base" })
+    );
     const trimmed = (value || "").trim();
-    if (!trimmed) {
-      return { canonicalValue: "", hasUnmatchedValue: false };
-    }
     const lower = trimmed.toLowerCase();
-    const match = stakeholders.find((s) => s.title.toLowerCase() === lower);
-    if (match) {
-      return { canonicalValue: match.title, hasUnmatchedValue: false };
-    }
-    return { canonicalValue: trimmed, hasUnmatchedValue: true };
+    const match = trimmed
+      ? sorted.find((s) => s.title.toLowerCase() === lower)
+      : undefined;
+
+    return {
+      canonicalValue: match ? match.title : trimmed,
+      options: sorted.map((s) => ({
+        value: s.title,
+        label: s.title,
+        searchText: [s.title, s.meta?.role, s.meta?.team]
+          .filter(Boolean)
+          .join(" "),
+      })),
+    };
   }, [value, stakeholders]);
 
   return (
-    <select
+    <SearchableCombobox
       value={canonicalValue}
-      onChange={(e) => onChange(e.target.value)}
-      aria-label={ariaLabel}
+      options={options}
+      onChange={onChange}
+      emptyOptionLabel="Unassigned"
+      placeholder="Unassigned"
+      searchPlaceholder="Search stakeholder..."
+      noMatchesLabel="No matching stakeholder"
+      ariaLabel={ariaLabel}
       className={className}
-    >
-      <option value="">Unassigned</option>
-      {stakeholders.map((s) => (
-        <option key={s.id} value={s.title}>
-          {s.title}
-        </option>
-      ))}
-      {hasUnmatchedValue && (
-        <option value={canonicalValue}>{canonicalValue}</option>
-      )}
-    </select>
+    />
   );
 }

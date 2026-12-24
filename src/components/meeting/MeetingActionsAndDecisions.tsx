@@ -5,6 +5,8 @@ import Link from "next/link";
 import { StatusBadge } from "../EntityBadge";
 import { EditTaskModal } from "../EditTaskModal";
 import { AssigneeSelect } from "../AssigneeSelect";
+import { ProjectSelect } from "../ProjectSelect";
+import { TaskContextMenu } from "../TaskContextMenu";
 import { cleanTaskTitle } from "@/lib/parser";
 import type { Entity, TaskItem } from "@/lib/types";
 import { Edit3, GitCommitHorizontal, ListChecks, Plus } from "lucide-react";
@@ -29,9 +31,14 @@ export function MeetingActionsAndDecisions({
   onRefresh,
 }: MeetingActionsAndDecisionsProps) {
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    task: TaskItem;
+    position: { x: number; y: number };
+  } | null>(null);
 
   const [addingTask, setAddingTask] = useState(false);
   const [taskTitle, setTaskTitle] = useState("");
+  const [taskProjectId, setTaskProjectId] = useState(entity.meta.projectId || "");
   const [taskAssignee, setTaskAssignee] = useState("");
   const [taskDue, setTaskDue] = useState("");
 
@@ -52,11 +59,12 @@ export function MeetingActionsAndDecisions({
         assignee: taskAssignee.trim(),
         due_date: taskDue,
         source_entity_id: entity.id,
-        project_id: entity.meta.projectId || null,
+        project_id: taskProjectId || null,
       }),
     });
     if (res.ok) {
       setTaskTitle("");
+      setTaskProjectId(entity.meta.projectId || "");
       setTaskAssignee("");
       setTaskDue("");
       setAddingTask(false);
@@ -115,7 +123,10 @@ export function MeetingActionsAndDecisions({
           </h2>
           <button
             type="button"
-            onClick={() => setAddingTask((v) => !v)}
+            onClick={() => {
+              setTaskProjectId((prev) => prev || entity.meta.projectId || "");
+              setAddingTask((v) => !v);
+            }}
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
           >
             <Plus className="w-3 h-3" />
@@ -136,11 +147,19 @@ export function MeetingActionsAndDecisions({
               placeholder="Action item..."
               className="flex-1 min-w-[200px] rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
             />
-            <input
+            <ProjectSelect
+              value={taskProjectId}
+              projects={projects}
+              onChange={setTaskProjectId}
+              ariaLabel="Action item project"
+              className="w-40 rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
+            />
+            <AssigneeSelect
               value={taskAssignee}
-              onChange={(e) => setTaskAssignee(e.target.value)}
-              placeholder="Owner"
-              className="w-32 rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
+              stakeholders={stakeholders}
+              onChange={setTaskAssignee}
+              ariaLabel="Action item owner"
+              className="w-36 rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
             />
             <input
               type="date"
@@ -164,7 +183,17 @@ export function MeetingActionsAndDecisions({
             </p>
           ) : (
             tasks.map((t) => (
-              <div key={t.id} className="flex items-center gap-3 px-4 py-2.5">
+              <div
+                key={t.id}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setContextMenu({
+                    task: t,
+                    position: { x: e.clientX, y: e.clientY },
+                  });
+                }}
+                className="flex items-center gap-3 px-4 py-2.5"
+              >
                 <input
                   type="checkbox"
                   checked={t.done}
@@ -180,6 +209,22 @@ export function MeetingActionsAndDecisions({
                 >
                   {cleanTaskTitle(t.title)}
                 </span>
+                <ProjectSelect
+                  value={t.project_id || ""}
+                  projects={projects}
+                  onChange={async (nextProjectId) => {
+                    await fetch(`/api/tasks/${t.id}`, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        project_id: nextProjectId || null,
+                      }),
+                    });
+                    onRefresh();
+                  }}
+                  ariaLabel="Action item project"
+                  className="rounded border bg-[var(--bg-app)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] max-w-[160px]"
+                />
                 <AssigneeSelect
                   value={t.assignee}
                   stakeholders={stakeholders}
@@ -192,7 +237,7 @@ export function MeetingActionsAndDecisions({
                     onRefresh();
                   }}
                   ariaLabel="Action item owner"
-                  className="rounded border bg-[var(--bg-app)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                  className="rounded border bg-[var(--bg-app)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] max-w-[140px]"
                 />
                 {t.due_date && (
                   <span className="text-[11px] font-mono text-[var(--text-muted)]">
@@ -221,6 +266,35 @@ export function MeetingActionsAndDecisions({
             onSaved={onRefresh}
           />
         )}
+
+        <TaskContextMenu
+          task={contextMenu?.task || null}
+          position={contextMenu?.position || null}
+          projects={projects}
+          stakeholders={stakeholders}
+          onClose={() => setContextMenu(null)}
+          onEdit={(task) => setEditingTask(task)}
+          onAssign={async (task, nextAssignee) => {
+            await fetch(`/api/tasks/${task.id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ assignee: nextAssignee }),
+            });
+            onRefresh();
+          }}
+          onLinkProject={async (task, nextProjectId) => {
+            await fetch(`/api/tasks/${task.id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ project_id: nextProjectId || null }),
+            });
+            onRefresh();
+          }}
+          onDelete={async (task) => {
+            await fetch(`/api/tasks/${task.id}`, { method: "DELETE" });
+            onRefresh();
+          }}
+        />
       </section>
 
       {/* 5. Decisions */}

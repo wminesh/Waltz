@@ -10,6 +10,7 @@ import {
   Archive,
   ArrowRightLeft,
   Check,
+  CheckSquare,
   Edit3,
   Inbox as InboxIcon,
   Trash2,
@@ -22,6 +23,8 @@ interface InboxTriageColumnProps {
   entitiesByTitle: Map<string, Entity>;
   onStatusChange: (id: string, status: string) => Promise<void>;
   onConvert: (id: string, targetType: EntityType) => Promise<void>;
+  onAddTask: (entity: Entity) => Promise<void>;
+  onConvertToTask: (entity: Entity) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onSaveEdit: (id: string, title: string, body: string) => Promise<void>;
   onToggleCheckbox: (
@@ -36,6 +39,8 @@ export function InboxTriageColumn({
   entitiesByTitle,
   onStatusChange,
   onConvert,
+  onAddTask,
+  onConvertToTask,
   onDelete,
   onSaveEdit,
   onToggleCheckbox,
@@ -197,6 +202,15 @@ export function InboxTriageColumn({
                   <div className="flex items-center gap-0.5 opacity-85 group-hover:opacity-100 shrink-0">
                     <button
                       type="button"
+                      title="Add task from note"
+                      onClick={() => void onAddTask(item)}
+                      className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--accent-text)] transition-colors"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
                       title="Edit inline"
                       onClick={() => {
                         setEditingId(item.id);
@@ -249,6 +263,16 @@ export function InboxTriageColumn({
                                 {lbl}
                               </button>
                             ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConvertMenuId(null);
+                                void onConvertToTask(item);
+                              }}
+                              className="w-full text-left px-2.5 py-1.5 text-xs rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                            >
+                              To Task
+                            </button>
                           </div>
                         </div>
                       )}

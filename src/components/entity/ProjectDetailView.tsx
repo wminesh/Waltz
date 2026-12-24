@@ -8,6 +8,7 @@ import { MarkdownView } from "../MarkdownView";
 import { BacklinksPanel } from "../BacklinksPanel";
 import { RelatedContextPanel } from "../RelatedContextPanel";
 import { AssigneeSelect } from "../AssigneeSelect";
+import { TaskContextMenu } from "../TaskContextMenu";
 import { QuarterSelect } from "../QuarterSelect";
 import { cleanTaskTitle } from "@/lib/parser";
 import { getRollingQuarters } from "@/lib/quarters";
@@ -45,7 +46,9 @@ interface ProjectDetailViewProps {
   quarter: string;
   tasks: TaskItem[];
   projectSlices: Entity[];
+  projects?: Entity[];
   stakeholders: Entity[];
+  allMeetings?: Entity[];
   backlinks: EntityLink[];
   linkedDecisions: EntityLink[];
   linkedMeetings: EntityLink[];
@@ -66,7 +69,9 @@ export function ProjectDetailView({
   quarter,
   tasks,
   projectSlices,
+  projects = [],
   stakeholders,
+  allMeetings = [],
   backlinks,
   linkedDecisions,
   linkedMeetings,
@@ -87,6 +92,12 @@ export function ProjectDetailView({
   const [sliceQuarter, setSliceQuarter] = useState(
     () => getRollingQuarters(new Date(), 1)[0]
   );
+  const [todayIso] = useState(() => new Date().toISOString().slice(0, 10));
+  const [linkingMeeting, setLinkingMeeting] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    task: TaskItem;
+    position: { x: number; y: number };
+  } | null>(null);
 
   // Pure boolean scroll-lock ref cleared via timeout (avoids Date.now() purity error)
   const scrollLockedRef = useRef(false);
@@ -362,10 +373,21 @@ export function ProjectDetailView({
               No tasks linked to this project yet.
             </p>
           ) : (
-            tasks.map((t) => (
+            tasks.map((t) => {
+              const isOverdue = Boolean(!t.done && t.due_date && t.due_date < todayIso);
+              return (
               <div
                 key={t.id}
-                className="flex items-center justify-between gap-3 px-4 py-3"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setContextMenu({
+                    task: t,
+                    position: { x: e.clientX, y: e.clientY },
+                  });
+                }}
+                className={`flex items-center justify-between gap-3 px-4 py-3 ${
+                  isOverdue ? "bg-rose-500/[0.04]" : ""
+                }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <input
@@ -399,8 +421,14 @@ export function ProjectDetailView({
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {t.due_date && (
-                    <span className="text-[11px] font-mono text-[var(--text-muted)]">
-                      {t.due_date}
+                    <span
+                      className={`text-[11px] font-mono ${
+                        isOverdue
+                          ? "rounded bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-600 dark:text-rose-400"
+                          : "text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {isOverdue ? `Overdue · ${t.due_date}` : t.due_date}
                     </span>
                   )}
                   <AssigneeSelect
@@ -426,9 +454,38 @@ export function ProjectDetailView({
                   </button>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
+        <TaskContextMenu
+          task={contextMenu?.task || null}
+          position={contextMenu?.position || null}
+          projects={projects}
+          stakeholders={stakeholders}
+          onClose={() => setContextMenu(null)}
+          onEdit={(task) => onEditTask(task)}
+          onAssign={async (task, nextAssignee) => {
+            await fetch(`/api/tasks/${task.id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ assignee: nextAssignee }),
+            });
+            onRefresh();
+          }}
+          onLinkProject={async (task, nextProjectId) => {
+            await fetch(`/api/tasks/${task.id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ project_id: nextProjectId || null }),
+            });
+            onRefresh();
+          }}
+          onDelete={async (task) => {
+            await fetch(`/api/tasks/${task.id}`, { method: "DELETE" });
+            onRefresh();
+          }}
+        />
       </section>
 
       {/* 4. Decisions */}
@@ -450,6 +507,45 @@ export function ProjectDetailView({
         data-section="meetings"
         className="scroll-mt-14 space-y-2"
       >
+        {(() => {
+          const linkableMeetings = allMeetings.filter(
+            (m) => m.meta.projectId !== entity.id
+          );
+          if (linkableMeetings.length === 0) return null;
+          return (
+            <div className="flex items-center justify-end">
+              <select
+                value=""
+                disabled={linkingMeeting}
+                aria-label="Link existing meeting to this project"
+                onChange={async (e) => {
+                  const meetingId = e.target.value;
+                  if (!meetingId) return;
+                  setLinkingMeeting(true);
+                  try {
+                    const res = await fetch(`/api/entities/${meetingId}`, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ meta: { projectId: entity.id } }),
+                    });
+                    if (res.ok) onRefresh();
+                  } finally {
+                    setLinkingMeeting(false);
+                  }
+                }}
+                className="rounded-md border bg-[var(--bg-card)] px-2.5 py-1 text-xs text-[var(--text-secondary)]"
+              >
+                <option value="">+ Link existing meeting...</option>
+                {linkableMeetings.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.title}
+                    {m.meta.date ? ` (${m.meta.date})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          );
+        })()}
         <BacklinksPanel
           title="Meetings"
           backlinks={linkedMeetings}

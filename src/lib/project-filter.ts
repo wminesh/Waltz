@@ -31,6 +31,14 @@ export function groupProjectsWithSlices(
     }
   }
 
+  const byTitle = (a: Entity, b: Entity) =>
+    a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+
+  topLevel.sort(byTitle);
+  for (const list of childrenByParent.values()) {
+    list.sort(byTitle);
+  }
+
   const out: GroupedProjectOption[] = [];
   const visited = new Set<string>();
 
@@ -53,7 +61,8 @@ export function groupProjectsWithSlices(
   }
 
   // Fallback for any disconnected cycles so no project is ever dropped
-  for (const p of projects) {
+  const remaining = projects.filter((p) => !visited.has(p.id)).sort(byTitle);
+  for (const p of remaining) {
     if (!visited.has(p.id)) {
       appendTree(p, false);
     }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getEntity } from "@/lib/db";
 import {
   buildImportPreview,
   commitMeetingImport,
@@ -22,6 +23,23 @@ export async function POST(req: NextRequest) {
     if (mode === "preview") {
       const preview = buildImportPreview(text);
       return NextResponse.json({ preview });
+    }
+
+    const hasProjectId =
+      typeof body.projectId === "string" && body.projectId.trim().length > 0;
+    const hasNewProjectTitle =
+      typeof body.newProjectTitle === "string" &&
+      body.newProjectTitle.trim().length > 0;
+    const existingMeetingProjectId =
+      typeof body.updateMeetingId === "string" && body.updateMeetingId.trim()
+        ? getEntity(body.updateMeetingId)?.meta.projectId
+        : undefined;
+
+    if (!hasProjectId && !hasNewProjectTitle && !existingMeetingProjectId) {
+      return NextResponse.json(
+        { error: "A meeting must be linked to a project." },
+        { status: 400 }
+      );
     }
 
     const result = commitMeetingImport({

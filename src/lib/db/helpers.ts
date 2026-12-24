@@ -168,3 +168,58 @@ export function matchesPersonName(
 
   return false;
 }
+
+/**
+ * Rewrites `[[Source]]` and `[[Source|Alias]]` wiki-links to point to `targetTitle`
+ * while preserving any `|Alias` display text.
+ */
+export function rewriteWikiLinks(
+  text: string,
+  sourceTitle: string,
+  targetTitle: string
+): { next: string; changed: boolean } {
+  const re = new RegExp(
+    `\\[\\[${escapeRegExp(sourceTitle.trim())}(\\|[^[\\]]+)?\\]\\]`,
+    "gi"
+  );
+  let changed = false;
+  const next = text.replace(re, (_match, alias?: string) => {
+    changed = true;
+    return `[[${targetTitle}${alias || ""}]]`;
+  });
+  return { next, changed };
+}
+
+/**
+ * Replaces occurrences of `sourceLower` inside an array of person/tag names
+ * with `targetTitle`, deduplicating case-insensitively.
+ */
+export function remapNameArray(
+  list: string[] | undefined,
+  sourceLower: string,
+  targetTitle: string
+): { next: string[]; changed: boolean } {
+  if (!Array.isArray(list) || list.length === 0) {
+    return { next: list || [], changed: false };
+  }
+  const seen = new Set<string>();
+  const next: string[] = [];
+  let changed = false;
+
+  for (const raw of list) {
+    const cleaned = raw.replace(/^\[\[|\]\]$/g, "").trim();
+    const cleanedLower = cleaned.toLowerCase();
+    const mapped = cleanedLower === sourceLower ? targetTitle : raw.trim();
+    if (cleanedLower === sourceLower) changed = true;
+
+    const dedupeKey = mapped.replace(/^\[\[|\]\]$/g, "").trim().toLowerCase();
+    if (dedupeKey && !seen.has(dedupeKey)) {
+      seen.add(dedupeKey);
+      next.push(mapped);
+    } else if (seen.has(dedupeKey)) {
+      changed = true;
+    }
+  }
+
+  return { next, changed };
+}

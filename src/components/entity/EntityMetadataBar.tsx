@@ -526,20 +526,63 @@ export function EntityMetadataBar({
   }
 
   if (entity.type === "meeting") {
+    const linkedProjectId = meta.projectId || "";
     return (
-      <div className="flex items-center gap-4 flex-wrap pt-2 border-t text-xs text-[var(--text-secondary)]">
-        <span>Date: {entity.meta.date || entity.created_at.slice(0, 10)}</span>
-        {entity.meta.attendees && entity.meta.attendees.length > 0 && (
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span>Attendees:</span>
-            {entity.meta.attendees.map((a) => (
-              <span
-                key={a}
-                className="rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 px-2 py-0.5 text-[11px]"
-              >
-                {a}
-              </span>
-            ))}
+      <div className="space-y-2.5 pt-2 border-t text-xs text-[var(--text-secondary)]">
+        <div className="flex items-center gap-4 flex-wrap">
+          <span>
+            Date: {entity.meta.date || entity.created_at.slice(0, 10)}
+          </span>
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="meeting-linked-project"
+              className="text-[10px] uppercase text-[var(--text-muted)]"
+            >
+              Project <span className="text-rose-500">*</span>
+            </label>
+            <select
+              id="meeting-linked-project"
+              required
+              value={linkedProjectId}
+              onChange={(e) => {
+                if (!e.target.value) return;
+                const nextMeta = { ...meta, projectId: e.target.value };
+                onChangeMeta(nextMeta);
+                if (!editing) {
+                  void onQuickSave({ meta: { projectId: e.target.value } });
+                }
+              }}
+              className="rounded-lg border bg-[var(--bg-app)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+            >
+              {!linkedProjectId && (
+                <option value="" disabled>
+                  Select a project...
+                </option>
+              )}
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          {entity.meta.attendees && entity.meta.attendees.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span>Attendees:</span>
+              {entity.meta.attendees.map((a) => (
+                <span
+                  key={a}
+                  className="rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 px-2 py-0.5 text-[11px]"
+                >
+                  {a}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+        {!linkedProjectId && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+            This meeting is not linked to a project yet. Please select a project above.
           </div>
         )}
       </div>

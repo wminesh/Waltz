@@ -8,8 +8,13 @@ import { StatusBadge } from "@/components/EntityBadge";
 import { QuarterSelect } from "@/components/QuarterSelect";
 import { EntityMergePanel } from "@/components/EntityMergePanel";
 import { getRollingQuarters } from "@/lib/quarters";
-import type { Entity, ProjectHorizon, ProjectStatus } from "@/lib/types";
-import { FolderKanban, GitMerge, Plus } from "lucide-react";
+import type {
+  Entity,
+  ProjectHorizon,
+  ProjectStatus,
+  TaskItem,
+} from "@/lib/types";
+import { CheckSquare, FolderKanban, GitMerge, Plus } from "lucide-react";
 
 const STATUSES: Array<{ value: ProjectStatus | ""; label: string }> = [
   { value: "", label: "All" },
@@ -24,6 +29,7 @@ export default function ProjectsPage() {
   const { refreshTick, triggerRefresh } = useWorkspace();
   const router = useRouter();
   const [projects, setProjects] = useState<Entity[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [creating, setCreating] = useState(false);
   const [merging, setMerging] = useState(false);
@@ -38,11 +44,19 @@ export default function ProjectsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/entities?type=project", { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((d) => {
-        if (!controller.signal.aborted && d) {
+    Promise.all([
+      fetch("/api/entities?type=project", { signal: controller.signal }),
+      fetch("/api/tasks", { signal: controller.signal }),
+    ])
+      .then(async ([pRes, tRes]) => {
+        if (controller.signal.aborted) return;
+        if (pRes.ok) {
+          const d = await pRes.json();
           setProjects(d.entities || []);
+        }
+        if (tRes.ok) {
+          const d = await tRes.json();
+          setTasks(d.tasks || []);
         }
       })
       .catch(() => {});
@@ -84,6 +98,20 @@ export default function ProjectsPage() {
   );
 
   const projectMap = new Map(projects.map((p) => [p.id, p]));
+  const taskCountsByProject = new Map<
+    string,
+    { open: number; total: number }
+  >();
+  for (const t of tasks) {
+    if (!t.project_id) continue;
+    const prev = taskCountsByProject.get(t.project_id) || {
+      open: 0,
+      total: 0,
+    };
+    prev.total += 1;
+    if (!t.done) prev.open += 1;
+    taskCountsByProject.set(t.project_id, prev);
+  }
   const slicesByParent = new Map<string, Entity[]>();
   for (const p of projects) {
     if (p.meta.parentProjectId) {
@@ -278,6 +306,10 @@ export default function ProjectsPage() {
           const parent = p.meta.parentProjectId
             ? projectMap.get(p.meta.parentProjectId)
             : undefined;
+          const taskCounts = taskCountsByProject.get(p.id) || {
+            open: 0,
+            total: 0,
+          };
 
           return (
             <div
@@ -346,6 +378,13 @@ export default function ProjectsPage() {
                       {p.quarter}
                     </span>
                   )}
+                  <span
+                    className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-inset)] tabular-nums text-[var(--text-secondary)]"
+                    title={`${taskCounts.open} open of ${taskCounts.total} total tasks`}
+                  >
+                    <CheckSquare className="w-2.5 h-2.5" />
+                    {taskCounts.open}/{taskCounts.total} tasks
+                  </span>
                 </div>
                 {p.tags && p.tags.length > 0 && (
                   <div className="flex items-center gap-1.5 font-mono text-[10px]">

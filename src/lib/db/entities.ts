@@ -7,7 +7,13 @@ import type {
   ProjectHorizon,
 } from "../types";
 import { getDb } from "./connection";
-import { getTagsMap, mergeMetaPatch, rowToEntity } from "./helpers";
+import {
+  getTagsMap,
+  mergeMetaPatch,
+  remapNameArray,
+  rewriteWikiLinks,
+  rowToEntity,
+} from "./helpers";
 import { refreshIncomingLinksForEntity, reindexEntity } from "./indexing";
 
 export function listEntities(filters?: {
@@ -168,11 +174,97 @@ export function updateEntity(
     reindexEntity(db, id);
     if (nextTitle !== existing.title) {
       refreshIncomingLinksForEntity(db, id, nextTitle, existing.title);
+      if (nextType === "stakeholder") {
+        cascadeStakeholderRename(db, existing.title, nextTitle, id, now);
+      }
     }
   });
 
   run();
   return getEntity(id);
+}
+
+/**
+ * Propagate a stakeholder rename to task assignees, meeting attendees,
+ * decision stakeholders, project owners, and [[wiki-links]] in entity bodies.
+ */
+function cascadeStakeholderRename(
+  db: ReturnType<typeof getDb>,
+  oldTitle: string,
+  newTitle: string,
+  stakeholderId: string,
+  now: string
+) {
+  const oldTrimmed = oldTitle.trim();
+  const newTrimmed = newTitle.trim();
+  if (!oldTrimmed || oldTrimmed === newTrimmed) return;
+  const oldLower = oldTrimmed.toLowerCase();
+
+  db.prepare(
+    "UPDATE tasks SET assignee = ?, updated_at = ? WHERE LOWER(TRIM(assignee)) = ?"
+  ).run(newTrimmed, now, oldLower);
+
+  const others = db
+    .prepare(
+      "SELECT id, body, meta FROM entities WHERE id != ? AND deleted_at IS NULL"
+    )
+    .all(stakeholderId) as Array<{ id: string; body: string; meta: string }>;
+
+  const updateRow = db.prepare(
+    "UPDATE entities SET body = ?, meta = ?, updated_at = ? WHERE id = ?"
+  );
+
+  for (const row of others) {
+    const bodyRes = rewriteWikiLinks(row.body, oldTrimmed, newTrimmed);
+    let metaChanged = false;
+    let nextMetaStr = row.meta;
+
+    try {
+      const metaObj = JSON.parse(row.meta || "{}") as Record<string, unknown>;
+      if (Array.isArray(metaObj.attendees)) {
+        const res = remapNameArray(
+          metaObj.attendees as string[],
+          oldLower,
+          newTrimmed
+        );
+        if (res.changed) {
+          metaObj.attendees = res.next;
+          metaChanged = true;
+        }
+      }
+      if (Array.isArray(metaObj.stakeholders)) {
+        const res = remapNameArray(
+          metaObj.stakeholders as string[],
+          oldLower,
+          newTrimmed
+        );
+        if (res.changed) {
+          metaObj.stakeholders = res.next;
+          metaChanged = true;
+        }
+      }
+      if (typeof metaObj.owner === "string") {
+        const trimmedOwner = metaObj.owner.trim();
+        const isBracketed =
+          trimmedOwner.startsWith("[[") && trimmedOwner.endsWith("]]");
+        const cleanOwner = trimmedOwner.replace(/^\[\[|\]\]$/g, "").trim();
+        if (cleanOwner.toLowerCase() === oldLower) {
+          metaObj.owner = isBracketed ? `[[${newTrimmed}]]` : newTrimmed;
+          metaChanged = true;
+        }
+      }
+      if (metaChanged) {
+        nextMetaStr = JSON.stringify(metaObj);
+      }
+    } catch {
+      // Ignore malformed meta JSON
+    }
+
+    if (bodyRes.changed || metaChanged) {
+      updateRow.run(bodyRes.next, nextMetaStr, now, row.id);
+      reindexEntity(db, row.id);
+    }
+  }
 }
 
 export function deleteEntity(

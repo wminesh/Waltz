@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useModals, useWorkspace } from "./ThemeProvider";
 import type { DecisionStatus } from "@/lib/types";
@@ -51,8 +51,11 @@ export function ImportMeetingModal() {
   );
   const [decisions, setDecisions] = useState<EditableDecision[]>([]);
   const [actionItems, setActionItems] = useState<EditableAction[]>([]);
+  const parseAbortRef = useRef<AbortController | null>(null);
 
   const closeModal = useCallback(() => {
+    parseAbortRef.current?.abort();
+    parseAbortRef.current = null;
     setImportMeetingOpen(false);
     setStep("paste");
     setRawText("");
@@ -64,6 +67,13 @@ export function ImportMeetingModal() {
     setError("");
     setLoading(false);
   }, [setImportMeetingOpen]);
+
+  useEffect(() => {
+    return () => {
+      parseAbortRef.current?.abort();
+      parseAbortRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!importMeetingOpen) return;
@@ -95,8 +105,12 @@ export function ImportMeetingModal() {
   );
 
   const runParse = useCallback(
-    async (textToParse: string, signal?: AbortSignal) => {
+    async (textToParse: string) => {
       if (!textToParse.trim()) return;
+      parseAbortRef.current?.abort();
+      const controller = new AbortController();
+      parseAbortRef.current = controller;
+
       setLoading(true);
       setError("");
       try {
@@ -104,21 +118,24 @@ export function ImportMeetingModal() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ mode: "preview", text: textToParse }),
-          signal,
+          signal: controller.signal,
         });
         const data = await res.json();
-        if (signal?.aborted) return;
+        if (controller.signal.aborted) return;
         if (!res.ok) {
           setError(data.error || "Failed to parse meeting report");
           return;
         }
         applyPreview(data.preview as ImportPreview);
       } catch {
-        if (!signal?.aborted) {
+        if (!controller.signal.aborted) {
           setError("Network error while parsing report");
         }
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (parseAbortRef.current === controller) {
+          parseAbortRef.current = null;
+          setLoading(false);
+        }
       }
     },
     [applyPreview]
@@ -126,16 +143,14 @@ export function ImportMeetingModal() {
 
   useEffect(() => {
     if (!importMeetingOpen || !importMeetingInitialText) return;
-    const controller = new AbortController();
     const text = importMeetingInitialText;
     const timer = window.setTimeout(() => {
       setImportMeetingInitialText(null);
       setRawText(text);
-      void runParse(text, controller.signal);
+      void runParse(text);
     }, 0);
     return () => {
       window.clearTimeout(timer);
-      controller.abort();
     };
   }, [
     importMeetingOpen,
@@ -150,6 +165,14 @@ export function ImportMeetingModal() {
 
   const handleCommit = async () => {
     if (!preview) return;
+    if (!projectId) {
+      setError("Please select a project or create a new project for this meeting.");
+      return;
+    }
+    if (projectId === "__new__" && !newProjectTitle.trim()) {
+      setError("Please enter a name for the new project.");
+      return;
+    }
     setLoading(true);
     setError("");
     try {
@@ -297,7 +320,7 @@ export function ImportMeetingModal() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                     <div>
                       <label className="block text-[11px] text-[var(--text-muted)] mb-1">
-                        Link to Project
+                        Link to Project <span className="text-rose-500">*</span>
                         {importMeetingProjectId &&
                         projectId === importMeetingProjectId ? (
                           <span className="ml-1.5 inline-flex items-center gap-0.5 text-indigo-600 dark:text-indigo-400">
@@ -313,11 +336,14 @@ export function ImportMeetingModal() {
                         )}
                       </label>
                       <select
+                        required
                         value={projectId}
                         onChange={(e) => setProjectId(e.target.value)}
                         className="w-full rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
                       >
-                        <option value="">No linked project</option>
+                        <option value="" disabled>
+                          Select a project...
+                        </option>
                         <option value="__new__">+ Create New Project...</option>
                         {preview.projects.map((p) => (
                           <option key={p.id} value={p.id}>

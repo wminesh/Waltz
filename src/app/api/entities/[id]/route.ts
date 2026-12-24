@@ -146,18 +146,19 @@ export async function PATCH(
     }
 
     const nextType = patch.type ?? existing.type;
-    const isConvertingToDecision =
-      existing.type !== "decision" && nextType === "decision";
+    const isConvertingToProjectLinked =
+      (nextType === "decision" || nextType === "meeting") &&
+      existing.type !== nextType;
     const isClearingProjectId =
       patch.meta !== undefined &&
       "projectId" in patch.meta &&
       (typeof patch.meta.projectId !== "string" || !patch.meta.projectId.trim());
 
-    // Require a linked project when converting to a decision or explicitly unsetting projectId;
-    // allow editing title/status/body on legacy/imported decisions that were created without one.
+    // Require a linked project when converting to a decision/meeting or explicitly unsetting projectId;
+    // allow editing title/status/body on legacy/imported items that were created without one.
     if (
-      nextType === "decision" &&
-      (isConvertingToDecision || isClearingProjectId)
+      (nextType === "decision" || nextType === "meeting") &&
+      (isConvertingToProjectLinked || isClearingProjectId)
     ) {
       const mergedProjectId =
         patch.meta && "projectId" in patch.meta
@@ -165,7 +166,12 @@ export async function PATCH(
           : existing.meta.projectId;
       if (typeof mergedProjectId !== "string" || !mergedProjectId.trim()) {
         return NextResponse.json(
-          { error: "A decision must be associated with a project." },
+          {
+            error:
+              nextType === "decision"
+                ? "A decision must be associated with a project."
+                : "A meeting must be associated with a project.",
+          },
           { status: 400 }
         );
       }

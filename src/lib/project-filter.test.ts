@@ -25,20 +25,20 @@ function makeProj(id: string, title: string, parentProjectId?: string): Entity {
 
 describe("Project & thin-slice filter helpers", () => {
   const parent = makeProj("p-1", "Onboarding v2");
-  const slice1 = makeProj("p-1a", "Slice 1: Checklist", "p-1");
-  const slice2 = makeProj("p-1b", "Slice 2: Templates", "p-1");
+  const slice1 = makeProj("p-1a", "Slice B: Checklist", "p-1");
+  const slice2 = makeProj("p-1b", "Slice A: Templates", "p-1");
   const other = makeProj("p-2", "Enterprise SSO");
   const projects = [slice1, parent, other, slice2];
 
-  it("groups thin slices directly under their parent project", () => {
+  it("groups thin slices directly under their parent project in alphabetical order", () => {
     const grouped = groupProjectsWithSlices(projects);
     assert.deepEqual(
       grouped.map((g) => [g.project.id, g.isSlice]),
       [
-        ["p-1", false],
-        ["p-1a", true],
-        ["p-1b", true],
         ["p-2", false],
+        ["p-1", false],
+        ["p-1b", true],
+        ["p-1a", true],
       ]
     );
   });

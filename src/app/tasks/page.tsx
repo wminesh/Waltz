@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useWorkspace } from "@/components/ThemeProvider";
 import { EditTaskModal } from "@/components/EditTaskModal";
 import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
+import { ProjectSelect } from "@/components/ProjectSelect";
 import { AssigneeSelect } from "@/components/AssigneeSelect";
+import { TaskContextMenu } from "@/components/TaskContextMenu";
 import { cleanTaskTitle } from "@/lib/parser";
 import { matchesProjectFilter } from "@/lib/project-filter";
 import { isTaskOnMyPlate } from "@/lib/user";
@@ -86,6 +88,10 @@ export default function TasksPage() {
 
   // Task detail / edit modal
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    task: TaskItem;
+    position: { x: number; y: number };
+  } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -312,23 +318,19 @@ export default function TasksPage() {
           placeholder="Add action item..."
           className="flex-1 min-w-[200px] rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-sm"
         />
-        <select
+        <ProjectSelect
           value={newProjectId}
-          onChange={(e) => setNewProjectId(e.target.value)}
-          className="rounded-md border bg-[var(--bg-inset)] px-2.5 py-1.5 text-xs"
-        >
-          <option value="">No Project</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.title}
-            </option>
-          ))}
-        </select>
-        <input
+          projects={projects}
+          onChange={setNewProjectId}
+          ariaLabel="New task project"
+          className="rounded-md border bg-[var(--bg-inset)] px-2.5 py-1.5 text-xs max-w-[180px]"
+        />
+        <AssigneeSelect
           value={newAssignee}
-          onChange={(e) => setNewAssignee(e.target.value)}
-          placeholder="Owner"
-          className="w-28 rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
+          stakeholders={stakeholders}
+          onChange={setNewAssignee}
+          ariaLabel="New task owner"
+          className="rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs min-w-[130px] max-w-[170px]"
         />
         <input
           type="date"
@@ -495,6 +497,13 @@ export default function TasksPage() {
                           setDraggingId(null);
                           setDragOverCol(null);
                         }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setContextMenu({
+                            task: t,
+                            position: { x: e.clientX, y: e.clientY },
+                          });
+                        }}
                         className={`rounded-md border bg-[var(--bg-card)] p-3 shadow-[var(--shadow-sm)] space-y-2 cursor-grab active:cursor-grabbing hover:border-[var(--border-strong)] transition-all ${
                           draggingId === t.id ? "opacity-50" : ""
                         }`}
@@ -550,14 +559,17 @@ export default function TasksPage() {
                         </div>
 
                         <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--text-muted)]">
-                          {t.project_title && t.project_id && (
-                            <Link
-                              href={`/entity/${t.project_id}`}
-                              className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] truncate max-w-[160px]"
-                            >
-                              {t.project_title}
-                            </Link>
-                          )}
+                          <ProjectSelect
+                            value={t.project_id || ""}
+                            projects={projects}
+                            onChange={(nextProjectId) =>
+                              void handleUpdateField(t.id, {
+                                project_id: nextProjectId || null,
+                              })
+                            }
+                            ariaLabel="Task project"
+                            className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 text-[11px] max-w-[160px]"
+                          />
                           <AssigneeSelect
                             value={t.assignee}
                             stakeholders={stakeholders}
@@ -638,6 +650,13 @@ export default function TasksPage() {
             listFiltered.map((t) => (
               <div
                 key={t.id}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setContextMenu({
+                    task: t,
+                    position: { x: e.clientX, y: e.clientY },
+                  });
+                }}
                 className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--bg-hover)]/40 transition-colors"
               >
                 <div className="flex items-start gap-3 min-w-0">
@@ -674,14 +693,17 @@ export default function TasksPage() {
                       );
                     })()}
                     <div className="flex items-center gap-2 flex-wrap mt-1 text-[11px] text-[var(--text-muted)]">
-                      {t.project_title && t.project_id && (
-                        <Link
-                          href={`/entity/${t.project_id}`}
-                          className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                        >
-                          {t.project_title}
-                        </Link>
-                      )}
+                      <ProjectSelect
+                        value={t.project_id || ""}
+                        projects={projects}
+                        onChange={(nextProjectId) =>
+                          void handleUpdateField(t.id, {
+                            project_id: nextProjectId || null,
+                          })
+                        }
+                        ariaLabel="Task project"
+                        className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 text-[11px] max-w-[180px]"
+                      />
                       <AssigneeSelect
                         value={t.assignee}
                         stakeholders={stakeholders}
@@ -771,6 +793,26 @@ export default function TasksPage() {
           onSaved={triggerRefresh}
         />
       )}
+
+      <TaskContextMenu
+        task={contextMenu?.task || null}
+        position={contextMenu?.position || null}
+        projects={projects}
+        stakeholders={stakeholders}
+        onClose={() => setContextMenu(null)}
+        onEdit={(task) => openEditTask(task)}
+        onAssign={async (task, assignee) => {
+          await handleUpdateField(task.id, { assignee });
+        }}
+        onLinkProject={async (task, nextProjectId) => {
+          await handleUpdateField(task.id, {
+            project_id: nextProjectId || null,
+          });
+        }}
+        onDelete={async (task) => {
+          await handleDelete(task.id);
+        }}
+      />
     </div>
   );
 }

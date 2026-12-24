@@ -63,11 +63,16 @@ export async function POST(req: NextRequest) {
     const meta = (body.meta || {}) as EntityMeta;
 
     if (
-      type === "decision" &&
+      (type === "decision" || type === "meeting") &&
       (typeof meta.projectId !== "string" || !meta.projectId.trim())
     ) {
       return NextResponse.json(
-        { error: "A decision must be associated with a project." },
+        {
+          error:
+            type === "decision"
+              ? "A decision must be associated with a project."
+              : "A meeting must be associated with a project.",
+        },
         { status: 400 }
       );
     }

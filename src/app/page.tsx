@@ -54,9 +54,12 @@ export default function InboxPage() {
     {}
   );
 
-  // Convert-to-decision project picker modal
-  const [decisionTargetId, setDecisionTargetId] = useState<string | null>(null);
-  const [decisionProjectId, setDecisionProjectId] = useState("");
+  // Convert-to-decision / Convert-to-meeting project picker modal
+  const [convertTarget, setConvertTarget] = useState<{
+    id: string;
+    type: "decision" | "meeting";
+  } | null>(null);
+  const [convertProjectId, setConvertProjectId] = useState("");
 
   // Client-only clock & persisted snooze state (avoids SSR hydration mismatches and impure render Date.now())
   useEffect(() => {
@@ -322,9 +325,9 @@ export default function InboxPage() {
   };
 
   const handleConvert = async (id: string, targetType: EntityType) => {
-    if (targetType === "decision") {
-      setDecisionTargetId(id);
-      setDecisionProjectId(projects[0]?.id || "");
+    if (targetType === "decision" || targetType === "meeting") {
+      setConvertTarget({ id, type: targetType });
+      setConvertProjectId(projects[0]?.id || "");
       return;
     }
     const defaultStatus = targetType === "project" ? "planned" : "";
@@ -339,24 +342,66 @@ export default function InboxPage() {
     }
   };
 
-  const handleConfirmDecisionConvert = async (e: React.FormEvent) => {
+  const handleConfirmProjectConvert = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!decisionTargetId || !decisionProjectId) return;
-    const res = await fetch(`/api/entities/${decisionTargetId}`, {
+    if (!convertTarget || !convertProjectId) return;
+    const res = await fetch(`/api/entities/${convertTarget.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        type: "decision",
-        status: "proposed",
-        meta: { projectId: decisionProjectId },
+        type: convertTarget.type,
+        status: convertTarget.type === "decision" ? "proposed" : "",
+        meta: { projectId: convertProjectId },
       }),
     });
     if (res.ok) {
-      const targetId = decisionTargetId;
-      setDecisionTargetId(null);
-      setDecisionProjectId("");
+      const targetId = convertTarget.id;
+      setConvertTarget(null);
+      setConvertProjectId("");
       triggerRefresh();
       router.push(`/entity/${targetId}`);
+    }
+  };
+
+  const handleAddTaskFromCapture = async (capture: Entity) => {
+    const res = await fetch("/api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: capture.title,
+        source_entity_id: capture.id,
+      }),
+    });
+    if (res.ok) {
+      triggerRefresh();
+    }
+  };
+
+  const handleConvertToTask = async (capture: Entity) => {
+    const taskRes = await fetch("/api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: capture.title,
+      }),
+    });
+    if (!taskRes.ok) return;
+    const delRes = await fetch(`/api/entities/${capture.id}`, {
+      method: "DELETE",
+    });
+    if (delRes.ok) {
+      triggerRefresh();
+      showUndoToast(
+        `Converted "${capture.title}" to task & moved to Trash`,
+        async () => {
+          await fetch("/api/trash", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: capture.id, action: "restore" }),
+          });
+          triggerRefresh();
+        }
+      );
     }
   };
 
@@ -494,29 +539,35 @@ export default function InboxPage() {
           entitiesByTitle={entitiesByTitle}
           onStatusChange={handleStatusChange}
           onConvert={handleConvert}
+          onAddTask={handleAddTaskFromCapture}
+          onConvertToTask={handleConvertToTask}
           onDelete={handleDelete}
           onSaveEdit={handleSaveEdit}
           onToggleCheckbox={handleToggleCheckbox}
         />
       </div>
 
-      {decisionTargetId && (
+      {convertTarget && (
         <ModalShell
-          title="Select Project for Decision"
-          onClose={() => setDecisionTargetId(null)}
+          title={
+            convertTarget.type === "decision"
+              ? "Select Project for Decision"
+              : "Select Project for Meeting"
+          }
+          onClose={() => setConvertTarget(null)}
           maxWidthClass="max-w-md"
         >
           <form
-            onSubmit={handleConfirmDecisionConvert}
+            onSubmit={handleConfirmProjectConvert}
             className="p-4 space-y-3"
           >
             <p className="text-xs text-[var(--text-muted)]">
-              Every decision must be associated with a project.
+              Every {convertTarget.type} must be associated with a project.
             </p>
             <select
               required
-              value={decisionProjectId}
-              onChange={(e) => setDecisionProjectId(e.target.value)}
+              value={convertProjectId}
+              onChange={(e) => setConvertProjectId(e.target.value)}
               className="w-full rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
             >
               <option value="">Select a Project...</option>
@@ -538,17 +589,18 @@ export default function InboxPage() {
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setDecisionTargetId(null)}
+                onClick={() => setConvertTarget(null)}
                 className="px-3 py-1.5 text-xs rounded-md hover:bg-[var(--bg-hover)]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={!decisionProjectId}
+                disabled={!convertProjectId}
                 className="px-3.5 py-1.5 text-xs rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] font-medium disabled:opacity-45 disabled:cursor-not-allowed"
               >
-                Convert to Decision
+                Convert to{" "}
+                {convertTarget.type === "decision" ? "Decision" : "Meeting"}
               </button>
             </div>
           </form>

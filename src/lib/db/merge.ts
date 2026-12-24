@@ -1,7 +1,7 @@
 import type { Entity, EntityMeta } from "../types";
 import { getDb } from "./connection";
 import { getEntity } from "./entities";
-import { escapeRegExp } from "./helpers";
+import { remapNameArray, rewriteWikiLinks } from "./helpers";
 import { reindexEntity } from "./indexing";
 
 export interface MergeEntitiesResult {
@@ -13,57 +13,6 @@ export interface MergeEntitiesResult {
 
 export type MergeStakeholdersResult = MergeEntitiesResult;
 export type MergeProjectsResult = MergeEntitiesResult;
-
-/**
- * Rewrites `[[Source]]` and `[[Source|Alias]]` wiki-links to point to `targetTitle`
- * while preserving any `|Alias` display text.
- */
-function rewriteWikiLinks(
-  text: string,
-  sourceTitle: string,
-  targetTitle: string
-): { next: string; changed: boolean } {
-  const re = new RegExp(
-    `\\[\\[${escapeRegExp(sourceTitle.trim())}(\\|[^[\\]]+)?\\]\\]`,
-    "gi"
-  );
-  let changed = false;
-  const next = text.replace(re, (_match, alias?: string) => {
-    changed = true;
-    return `[[${targetTitle}${alias || ""}]]`;
-  });
-  return { next, changed };
-}
-
-function remapNameArray(
-  list: string[] | undefined,
-  sourceLower: string,
-  targetTitle: string
-): { next: string[]; changed: boolean } {
-  if (!Array.isArray(list) || list.length === 0) {
-    return { next: list || [], changed: false };
-  }
-  const seen = new Set<string>();
-  const next: string[] = [];
-  let changed = false;
-
-  for (const raw of list) {
-    const cleaned = raw.replace(/^\[\[|\]\]$/g, "").trim();
-    const cleanedLower = cleaned.toLowerCase();
-    const mapped = cleanedLower === sourceLower ? targetTitle : raw.trim();
-    if (cleanedLower === sourceLower) changed = true;
-
-    const dedupeKey = mapped.replace(/^\[\[|\]\]$/g, "").trim().toLowerCase();
-    if (dedupeKey && !seen.has(dedupeKey)) {
-      seen.add(dedupeKey);
-      next.push(mapped);
-    } else if (seen.has(dedupeKey)) {
-      changed = true;
-    }
-  }
-
-  return { next, changed };
-}
 
 function mergeEntityBodies(source: Entity, target: Entity): string {
   const srcTrimmed = source.body.trim();

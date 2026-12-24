@@ -444,22 +444,31 @@ export default function GraphPage() {
   };
 
   const handleLinkProject = async (nodeId: string, projectId: string) => {
-    const project = allProjects.find((p) => p.id === projectId);
-    if (!project) return;
+    const project = projectId
+      ? allProjects.find((p) => p.id === projectId)
+      : null;
+    if (projectId && !project) return;
     setTriageBusy(true);
     try {
       const detailRes = await fetch(`/api/entities/${nodeId}`);
       if (!detailRes.ok) return;
       const { entity } = (await detailRes.json()) as { entity: Entity };
-      const wikiRef = `[[${project.title}]]`;
-      const nextBody = entity.body.includes(wikiRef)
-        ? entity.body
-        : `${entity.body.trimEnd()}\n\nRelated: ${wikiRef}`.trimStart();
+
       const patch: Record<string, unknown> = {
-        body: nextBody,
-        meta: { ...entity.meta, projectId: project.id },
+        meta: { projectId: project ? project.id : null },
       };
-      if (entity.type === "capture" && entity.status === "unprocessed") {
+
+      if (project) {
+        const wikiRef = `[[${project.title}]]`;
+        if (!entity.body.includes(wikiRef)) {
+          patch.body = `${entity.body.trimEnd()}\n\nRelated: ${wikiRef}`.trimStart();
+        }
+      }
+      if (
+        project &&
+        entity.type === "capture" &&
+        entity.status === "unprocessed"
+      ) {
         patch.status = "processed";
       }
       const res = await fetch(`/api/entities/${nodeId}`, {

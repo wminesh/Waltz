@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { cleanTaskTitle } from "@/lib/parser";
-import { groupProjectsWithSlices } from "@/lib/project-filter";
 import type { Entity, TaskItem } from "@/lib/types";
 import { AssigneeSelect } from "./AssigneeSelect";
+import { ProjectSelect } from "./ProjectSelect";
 import { ModalShell } from "./ModalShell";
 import { ArrowUpRight } from "lucide-react";
 
@@ -38,11 +38,6 @@ export function EditTaskModal({
   const [done, setDone] = useState(task.done);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-
-  const groupedProjects = useMemo(
-    () => groupProjectsWithSlices(projects),
-    [projects]
-  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -121,18 +116,15 @@ export function EditTaskModal({
             <label className="text-[11px] font-medium text-[var(--text-muted)]">
               Project / Thin Slice
             </label>
-            <select
+            <ProjectSelect
               value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
+              projects={projects}
+              onChange={setProjectId}
+              ariaLabel="Project / Thin Slice"
+              emptyOptionLabel="No project"
+              placeholder="No project"
               className="w-full rounded-md border bg-[var(--bg-card)] px-2.5 py-1.5 text-xs"
-            >
-              <option value="">No project</option>
-              {groupedProjects.map(({ project, isSlice }) => (
-                <option key={project.id} value={project.id}>
-                  {isSlice ? `\u00A0\u00A0↳ ${project.title}` : project.title}
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           <div className="space-y-1">

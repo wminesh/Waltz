@@ -136,9 +136,14 @@ export function GraphNodePanel({
 
   const entity = detail?.entity;
   const meta = entity?.meta;
-  const showTriage =
-    node.degree <= 1 ||
-    (node.type === "capture" && node.status === "unprocessed");
+  const isProjectLinkable =
+    node.type === "meeting" ||
+    node.type === "decision" ||
+    node.type === "capture" ||
+    node.type === "note";
+  const showCaptureTriage =
+    node.type === "capture" &&
+    (node.degree <= 1 || node.status === "unprocessed");
 
   return (
     <aside
@@ -279,58 +284,72 @@ export function GraphNodePanel({
           )}
         </div>
 
-        {/* Quick Triage */}
-        {showTriage && (
+        {/* Project Link (always available for meetings, decisions, captures, notes) */}
+        {isProjectLinkable && allProjects.length > 0 && (
+          <div className="pt-3 border-t space-y-1.5">
+            <label
+              htmlFor={`graph-project-link-${node.id}`}
+              className="block text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]"
+            >
+              Linked Project
+            </label>
+            <select
+              id={`graph-project-link-${node.id}`}
+              value={meta?.projectId || ""}
+              disabled={triageBusy || !entity}
+              onChange={(e) => {
+                onLinkProject(node.id, e.target.value);
+              }}
+              className="w-full rounded-md border bg-[var(--bg-app)] px-2 py-1 text-xs disabled:opacity-50"
+            >
+              {node.type !== "decision" ? (
+                <option value="">No project linked…</option>
+              ) : (
+                !meta?.projectId && (
+                  <option value="" disabled>
+                    Select a project…
+                  </option>
+                )
+              )}
+              {allProjects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Quick Triage (for unprocessed captures) */}
+        {showCaptureTriage && (
           <div className="pt-3 border-t space-y-2">
             <div className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Quick Triage
             </div>
-            {node.type !== "project" && allProjects.length > 0 && (
-              <select
-                defaultValue=""
-                disabled={triageBusy}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    onLinkProject(node.id, e.target.value);
-                    e.target.value = "";
-                  }
-                }}
-                className="w-full rounded-md border bg-[var(--bg-app)] px-2 py-1 text-xs"
-              >
-                <option value="">Link to project…</option>
-                {allProjects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
-              </select>
-            )}
-            {node.type === "capture" && (
-              <div className="flex items-center gap-1.5">
-                {node.status !== "processed" && (
-                  <button
-                    type="button"
-                    disabled={triageBusy}
-                    onClick={() => onQuickStatus(node.id, "processed")}
-                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 disabled:opacity-50"
-                  >
-                    <CheckCircle2 className="w-3 h-3" />
-                    Processed
-                  </button>
-                )}
-                {node.status !== "archived" && (
-                  <button
-                    type="button"
-                    disabled={triageBusy}
-                    onClick={() => onQuickStatus(node.id, "archived")}
-                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-50"
-                  >
-                    <Archive className="w-3 h-3" />
-                    Archive
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="flex items-center gap-1.5">
+              {node.status !== "processed" && (
+                <button
+                  type="button"
+                  disabled={triageBusy}
+                  onClick={() => onQuickStatus(node.id, "processed")}
+                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-3 h-3" />
+                  Processed
+                </button>
+              )}
+              {node.status !== "archived" && (
+                <button
+                  type="button"
+                  disabled={triageBusy}
+                  onClick={() => onQuickStatus(node.id, "archived")}
+                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-50"
+                >
+                  <Archive className="w-3 h-3" />
+                  Archive
+                </button>
+              )}
+            </div>
           </div>
         )}
 

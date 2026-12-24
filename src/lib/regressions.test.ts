@@ -385,4 +385,179 @@ describe("Audit Regression Tests (P0 & P1 Bug Fixes)", () => {
     const result = buildTeamsChatUrl(spoofed, "Secret reminder");
     assert.equal(result, spoofed);
   });
+
+  it("enforces projectId on new/imported/converted meetings while allowing legacy unlinked edits", async () => {
+    const { NextRequest } = await import("next/server");
+    const entitiesRoute = await import("../app/api/entities/route");
+    const entityByIdRoute = await import("../app/api/entities/[id]/route");
+    const importRoute = await import("../app/api/meetings/import/route");
+
+    const proj = createEntity({
+      type: "project",
+      title: "Meeting Guard Project",
+      status: "in_progress",
+      horizon: "now",
+    });
+
+    // POST /api/entities without projectId -> 400
+    const badCreateReq = new NextRequest("http://localhost/api/entities", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "meeting",
+        title: "Unlinked Meeting",
+        meta: { date: "2026-12-24" },
+      }),
+    });
+    const badCreateRes = await entitiesRoute.POST(badCreateReq);
+    assert.equal(badCreateRes.status, 400);
+
+    // POST /api/entities with projectId -> 201
+    const goodCreateReq = new NextRequest("http://localhost/api/entities", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "meeting",
+        title: "Linked Meeting",
+        meta: { date: "2026-12-24", projectId: proj.id },
+      }),
+    });
+    const goodCreateRes = await entitiesRoute.POST(goodCreateReq);
+    assert.equal(goodCreateRes.status, 201);
+    const { entity: createdMtg } = (await goodCreateRes.json()) as {
+      entity: Entity;
+    };
+    assert.equal(createdMtg.meta.projectId, proj.id);
+
+    // PATCH clearing projectId -> 400
+    const clearReq = new NextRequest(
+      `http://localhost/api/entities/${createdMtg.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ meta: { projectId: "" } }),
+      }
+    );
+    const clearRes = await entityByIdRoute.PATCH(clearReq, {
+      params: Promise.resolve({ id: createdMtg.id }),
+    });
+    assert.equal(clearRes.status, 400);
+
+    // Legacy unlinked meeting can still be renamed without projectId
+    const legacyMtg = createEntity({
+      type: "meeting",
+      title: "Legacy Unlinked Meeting",
+      meta: { date: "2026-12-20" },
+    });
+    const legacyEditReq = new NextRequest(
+      `http://localhost/api/entities/${legacyMtg.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Legacy Unlinked Renamed" }),
+      }
+    );
+    const legacyEditRes = await entityByIdRoute.PATCH(legacyEditReq, {
+      params: Promise.resolve({ id: legacyMtg.id }),
+    });
+    assert.equal(legacyEditRes.status, 200);
+
+    // POST /api/meetings/import commit without projectId/newProjectTitle -> 400
+    const badImportReq = new NextRequest(
+      "http://localhost/api/meetings/import",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "commit",
+          text: "## 1. Meeting Information\n| Topic | Test |\n| Date | 2026-12-24 |\n",
+        }),
+      }
+    );
+    const badImportRes = await importRoute.POST(badImportReq);
+    assert.equal(badImportRes.status, 400);
+  });
+
+  it("supports creating tasks from notes and converting notes to tasks", () => {
+    const note = createEntity({
+      type: "capture",
+      title: "Follow up on Q1 capacity plan",
+      body: "Check headcount numbers",
+      status: "unprocessed",
+    });
+
+    // Add task from note (keeps note active, links source_entity_id)
+    const linkedTask = createTask({
+      title: note.title,
+      source_entity_id: note.id,
+    });
+    assert.equal(linkedTask.source_entity_id, note.id);
+    assert.ok(getEntity(note.id));
+
+    // Convert note to task (creates task and soft-deletes note)
+    const convertedTask = createTask({ title: note.title });
+    const deleted = deleteEntity(note.id);
+    assert.equal(deleted, true);
+    assert.equal(getEntity(note.id), null);
+    assert.equal(convertedTask.title, "Follow up on Q1 capacity plan");
+  });
+
+  it("cascades stakeholder renames to tasks, attendees, decision stakeholders, project owners, and wiki-links", () => {
+    const person = createEntity({
+      type: "stakeholder",
+      title: "Alex Old",
+      meta: { role: "PM" },
+    });
+    const proj = createEntity({
+      type: "project",
+      title: "Cascade Project",
+      status: "in_progress",
+      horizon: "now",
+      meta: { owner: "Alex Old" },
+      body: "Owner is [[Alex Old|Alex]].",
+    });
+    const mtg = createEntity({
+      type: "meeting",
+      title: "Cascade Sync",
+      meta: {
+        date: "2026-12-24",
+        projectId: proj.id,
+        attendees: ["Alex Old", "Jordan"],
+      },
+      body: "Discussed with [[Alex Old]].",
+    });
+    const dec = createEntity({
+      type: "decision",
+      title: "Cascade Decision",
+      status: "accepted",
+      meta: {
+        projectId: proj.id,
+        meetingId: mtg.id,
+        stakeholders: ["[[Alex Old]]"],
+      },
+    });
+    const task = createTask({
+      title: "Follow up",
+      assignee: "alex old",
+      project_id: proj.id,
+      source_entity_id: mtg.id,
+    });
+
+    const renamed = updateEntity(person.id, { title: "Alex New" });
+    assert.equal(renamed?.title, "Alex New");
+
+    const updatedTask = getTaskById(task.id)!;
+    assert.equal(updatedTask.assignee, "Alex New");
+
+    const updatedProj = getEntity(proj.id)!;
+    assert.equal(updatedProj.meta.owner, "Alex New");
+    assert.ok(updatedProj.body.includes("[[Alex New|Alex]]"));
+
+    const updatedMtg = getEntity(mtg.id)!;
+    assert.deepEqual(updatedMtg.meta.attendees, ["Alex New", "Jordan"]);
+    assert.ok(updatedMtg.body.includes("[[Alex New]]"));
+
+    const updatedDec = getEntity(dec.id)!;
+    assert.deepEqual(updatedDec.meta.stakeholders, ["Alex New"]);
+  });
 });
