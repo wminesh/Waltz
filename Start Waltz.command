@@ -6,7 +6,8 @@ APP_DIR="$ROOT_DIR/app"
 PORT="${PORT:-3000}"
 URL="http://localhost:$PORT"
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/sbin:$PATH"
+trap 'echo ""; echo "Error: Waltz failed to start (exit code $?)."; read -r -p "Press Enter to close..."' ERR
 if [[ -s "$HOME/.nvm/nvm.sh" ]]; then
   # shellcheck disable=SC1091
   source "$HOME/.nvm/nvm.sh"
@@ -51,7 +52,16 @@ if [[ "$NEEDS_BUILD" == true ]]; then
   if [[ -n "$EXISTING_PIDS" ]]; then
     echo "==> Stopping previous Waltz server on port $PORT..."
     echo "$EXISTING_PIDS" | xargs kill 2>/dev/null || true
-    sleep 1
+    for _ in {1..10}; do
+      if ! lsof -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
+        break
+      fi
+      sleep 0.3
+    done
+    if lsof -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
+      lsof -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
+      sleep 0.5
+    fi
   fi
 
   echo "==> Building Waltz..."
