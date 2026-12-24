@@ -23,6 +23,9 @@ export function getAutosaveFilePath(): string {
   if (dbPath && dbPath !== ":memory:") {
     return path.join(path.dirname(dbPath), "autosave", "waltz-latest.json");
   }
+  if (path.basename(process.cwd()) === "app") {
+    return path.resolve(process.cwd(), "..", "data", "autosave", "waltz-latest.json");
+  }
   return path.join(process.cwd(), "data", "autosave", "waltz-latest.json");
 }
 

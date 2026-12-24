@@ -57,8 +57,9 @@ describe("ChatGPT Meeting Report Parser & Importer", () => {
   });
 
   it("parses the Reference RTF Executive Meeting Report text accurately", () => {
-    const rtfPath = path.join(
+    const rtfPath = path.resolve(
       process.cwd(),
+      path.basename(process.cwd()) === "app" ? ".." : ".",
       "References",
       "Executive Meeting Report Format.rtf"
     );

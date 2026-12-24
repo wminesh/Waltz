@@ -16,6 +16,9 @@ export function getDbPath(): string {
   if (process.env.WALTZ_DB_PATH) {
     return process.env.WALTZ_DB_PATH;
   }
+  if (path.basename(process.cwd()) === "app") {
+    return path.resolve(process.cwd(), "..", "data", "waltz.db");
+  }
   return path.join(process.cwd(), "data", "waltz.db");
 }
 
