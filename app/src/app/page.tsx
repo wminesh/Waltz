@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useModals, useWorkspace } from "@/components/ThemeProvider";
 import { QuickCaptureComposer } from "@/components/QuickCaptureComposer";
 import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
+import { ProjectSelect } from "@/components/ProjectSelect";
 import { ModalShell } from "@/components/ModalShell";
 import {
   AttentionNudgesStrip,
@@ -564,19 +565,15 @@ export default function InboxPage() {
             <p className="text-xs text-[var(--text-muted)]">
               Every {convertTarget.type} must be associated with a project.
             </p>
-            <select
-              required
+            <ProjectSelect
               value={convertProjectId}
-              onChange={(e) => setConvertProjectId(e.target.value)}
+              projects={projects}
+              allowEmpty={false}
+              placeholder="Select a Project..."
+              ariaLabel="Select Project"
+              onChange={setConvertProjectId}
               className="w-full rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
-            >
-              <option value="">Select a Project...</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
+            />
             {projects.length === 0 && (
               <p className="text-xs text-[var(--status-warning)]">
                 No projects exist yet.{" "}

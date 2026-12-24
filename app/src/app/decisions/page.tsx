@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useWorkspace } from "@/components/ThemeProvider";
 import { StatusBadge } from "@/components/EntityBadge";
 import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
+import { ProjectSelect } from "@/components/ProjectSelect";
 import { matchesProjectFilter } from "@/lib/project-filter";
 import {
   buildTeamsChatUrl,
@@ -194,22 +195,18 @@ export default function DecisionsPage() {
                 className="rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs font-mono"
               />
             </div>
-            <select
-              required
+            <ProjectSelect
               value={projectId}
-              onChange={(e) => {
-                setProjectId(e.target.value);
+              projects={projects}
+              allowEmpty={false}
+              placeholder="Select a Project (required)..."
+              ariaLabel="Decision project"
+              onChange={(nextProjectId) => {
+                setProjectId(nextProjectId);
                 if (formError) setFormError("");
               }}
               className="w-full rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
-            >
-              <option value="">Select a Project (required)...</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
+            />
             {projects.length === 0 && (
               <p className="text-xs text-[var(--status-warning)]">
                 No projects found.{" "}

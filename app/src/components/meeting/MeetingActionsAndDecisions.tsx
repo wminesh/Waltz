@@ -335,22 +335,18 @@ export function MeetingActionsAndDecisions({
                 placeholder="Decision title..."
                 className="rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
               />
-              <select
-                required
+              <ProjectSelect
                 value={decProjectId}
-                onChange={(e) => {
-                  setDecProjectId(e.target.value);
+                projects={projects}
+                allowEmpty={false}
+                placeholder="Select Project (required)..."
+                ariaLabel="Decision project"
+                onChange={(nextProjectId) => {
+                  setDecProjectId(nextProjectId);
                   if (decError) setDecError("");
                 }}
                 className="rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
-              >
-                <option value="">Select Project (required)...</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
             <input
               value={decSummary}

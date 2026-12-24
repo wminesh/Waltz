@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useModals, useWorkspace } from "@/components/ThemeProvider";
 import { WikiEditor } from "@/components/WikiEditor";
 import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
+import { ProjectSelect } from "@/components/ProjectSelect";
 import { matchesProjectFilter } from "@/lib/project-filter";
 import type { Entity } from "@/lib/types";
 import { CalendarDays, ClipboardPaste, Plus } from "lucide-react";
@@ -166,21 +167,15 @@ export default function MeetingsPage() {
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <select
-                required
+              <ProjectSelect
                 value={projectId}
-                onChange={(e) => setProjectId(e.target.value)}
+                projects={projects}
+                allowEmpty={false}
+                placeholder="Link to Project *"
+                ariaLabel="Link to Project"
+                onChange={setProjectId}
                 className="rounded-md border bg-[var(--bg-inset)] px-3 py-1.5 text-xs"
-              >
-                <option value="" disabled>
-                  Link to Project *
-                </option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
-              </select>
+              />
               <input
                 value={attendees}
                 onChange={(e) => setAttendees(e.target.value)}

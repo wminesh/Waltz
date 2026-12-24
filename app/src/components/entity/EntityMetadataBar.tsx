@@ -3,13 +3,15 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { QuarterSelect } from "../QuarterSelect";
+import { ProjectSelect } from "../ProjectSelect";
+import { AssigneeSelect } from "../AssigneeSelect";
 import {
   buildTeamsChatUrl,
   findStakeholderByName,
   resolveStakeholderTeamsInput,
 } from "@/lib/teams";
 import type { Entity, EntityMeta, ProjectHorizon } from "@/lib/types";
-import { Check, Edit3, MessageSquare, Plus } from "lucide-react";
+import { Check, Edit3, MessageSquare, Plus, X } from "lucide-react";
 
 interface EntityMetadataBarProps {
   entity: Entity;
@@ -204,30 +206,22 @@ export function EntityMetadataBar({
             <label className="block text-[10px] uppercase text-[var(--text-muted)] mb-1">
               Linked Project <span className="text-rose-500">*</span>
             </label>
-            <select
-              required
+            <ProjectSelect
               value={meta.projectId || ""}
-              onChange={(e) => {
-                if (!e.target.value) return;
-                const nextMeta = { ...meta, projectId: e.target.value };
+              projects={projects}
+              allowEmpty={false}
+              placeholder="Select a project..."
+              ariaLabel="Linked Project"
+              onChange={(nextProjectId) => {
+                if (!nextProjectId) return;
+                const nextMeta = { ...meta, projectId: nextProjectId };
                 onChangeMeta(nextMeta);
                 if (!editing) {
-                  void onQuickSave({ meta: { projectId: e.target.value } });
+                  void onQuickSave({ meta: { projectId: nextProjectId } });
                 }
               }}
-              className="w-full rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5"
-            >
-              {!meta.projectId && (
-                <option value="" disabled>
-                  Select a project...
-                </option>
-              )}
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
+              className="w-full rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
+            />
           </div>
         </div>
 
@@ -527,6 +521,23 @@ export function EntityMetadataBar({
 
   if (entity.type === "meeting") {
     const linkedProjectId = meta.projectId || "";
+    const attendeesList = meta.attendees || [];
+    const attendeeLowerSet = new Set(
+      attendeesList.map((a) => a.trim().toLowerCase())
+    );
+    const availableStakeholders = allEntities.filter(
+      (e) =>
+        e.type === "stakeholder" &&
+        !attendeeLowerSet.has(e.title.trim().toLowerCase())
+    );
+
+    const updateAttendees = (nextAttendees: string[]) => {
+      onChangeMeta((m) => ({ ...m, attendees: nextAttendees }));
+      if (!editing) {
+        void onQuickSave({ meta: { attendees: nextAttendees } });
+      }
+    };
+
     return (
       <div className="space-y-2.5 pt-2 border-t text-xs text-[var(--text-secondary)]">
         <div className="flex items-center gap-4 flex-wrap">
@@ -534,51 +545,63 @@ export function EntityMetadataBar({
             Date: {entity.meta.date || entity.created_at.slice(0, 10)}
           </span>
           <div className="flex items-center gap-2">
-            <label
-              htmlFor="meeting-linked-project"
-              className="text-[10px] uppercase text-[var(--text-muted)]"
-            >
+            <span className="text-[10px] uppercase text-[var(--text-muted)]">
               Project <span className="text-rose-500">*</span>
-            </label>
-            <select
-              id="meeting-linked-project"
-              required
+            </span>
+            <ProjectSelect
               value={linkedProjectId}
-              onChange={(e) => {
-                if (!e.target.value) return;
-                const nextMeta = { ...meta, projectId: e.target.value };
+              projects={projects}
+              allowEmpty={false}
+              placeholder="Select a project..."
+              ariaLabel="Linked Project"
+              onChange={(nextProjectId) => {
+                if (!nextProjectId) return;
+                const nextMeta = { ...meta, projectId: nextProjectId };
                 onChangeMeta(nextMeta);
                 if (!editing) {
-                  void onQuickSave({ meta: { projectId: e.target.value } });
+                  void onQuickSave({ meta: { projectId: nextProjectId } });
                 }
               }}
               className="rounded-lg border bg-[var(--bg-app)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
-            >
-              {!linkedProjectId && (
-                <option value="" disabled>
-                  Select a project...
-                </option>
-              )}
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
+            />
           </div>
-          {entity.meta.attendees && entity.meta.attendees.length > 0 && (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span>Attendees:</span>
-              {entity.meta.attendees.map((a) => (
-                <span
-                  key={a}
-                  className="rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 px-2 py-0.5 text-[11px]"
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span>Attendees:</span>
+            {attendeesList.map((a) => (
+              <span
+                key={a}
+                className="inline-flex items-center gap-1 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 px-2 py-0.5 text-[11px]"
+              >
+                {a}
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateAttendees(attendeesList.filter((item) => item !== a))
+                  }
+                  title={`Remove ${a}`}
+                  aria-label={`Remove ${a}`}
+                  className="hover:text-rose-800 dark:hover:text-rose-200"
                 >
-                  {a}
-                </span>
-              ))}
-            </div>
-          )}
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+            {availableStakeholders.length > 0 && (
+              <AssigneeSelect
+                value=""
+                stakeholders={availableStakeholders}
+                allowEmpty={false}
+                placeholder="+ Add attendee"
+                ariaLabel="Add attendee"
+                onChange={(nextName) => {
+                  if (!nextName) return;
+                  if (attendeeLowerSet.has(nextName.trim().toLowerCase())) return;
+                  updateAttendees([...attendeesList, nextName]);
+                }}
+                className="rounded border bg-[var(--bg-app)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
+              />
+            )}
+          </div>
         </div>
         {!linkedProjectId && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">

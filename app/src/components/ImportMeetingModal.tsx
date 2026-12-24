@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useModals, useWorkspace } from "./ThemeProvider";
+import { ProjectSelect } from "./ProjectSelect";
 import type { DecisionStatus } from "@/lib/types";
 import type { ImportPreview } from "@/lib/meeting-import";
 import type {
@@ -335,22 +336,21 @@ export function ImportMeetingModal() {
                           )
                         )}
                       </label>
-                      <select
-                        required
+                      <ProjectSelect
                         value={projectId}
-                        onChange={(e) => setProjectId(e.target.value)}
+                        projects={preview.projects}
+                        allowEmpty={false}
+                        placeholder="Select a project..."
+                        ariaLabel="Linked Project"
+                        extraOptions={[
+                          {
+                            value: "__new__",
+                            label: "+ Create New Project...",
+                          },
+                        ]}
+                        onChange={setProjectId}
                         className="w-full rounded-lg border bg-[var(--bg-app)] px-2.5 py-1.5 text-xs"
-                      >
-                        <option value="" disabled>
-                          Select a project...
-                        </option>
-                        <option value="__new__">+ Create New Project...</option>
-                        {preview.projects.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.title}
-                          </option>
-                        ))}
-                      </select>
+                      />
                       {projectId === "__new__" && (
                         <input
                           value={newProjectTitle}

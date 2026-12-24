@@ -559,25 +559,23 @@ export default function TasksPage() {
                         </div>
 
                         <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--text-muted)]">
-                          <ProjectSelect
-                            value={t.project_id || ""}
-                            projects={projects}
-                            onChange={(nextProjectId) =>
-                              void handleUpdateField(t.id, {
-                                project_id: nextProjectId || null,
-                              })
-                            }
-                            ariaLabel="Task project"
-                            className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 text-[11px] max-w-[160px]"
-                          />
-                          <AssigneeSelect
-                            value={t.assignee}
-                            stakeholders={stakeholders}
-                            onChange={(assignee) =>
-                              void handleUpdateField(t.id, { assignee })
-                            }
-                            className="rounded border bg-[var(--bg-inset)] px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-400 max-w-[140px]"
-                          />
+                          {t.project_title && t.project_id && (
+                            <Link
+                              href={`/entity/${t.project_id}`}
+                              className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] truncate max-w-[160px]"
+                            >
+                              {t.project_title}
+                            </Link>
+                          )}
+                          {t.assignee ? (
+                            <span className="rounded border bg-[var(--bg-inset)] px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-400 truncate max-w-[140px]">
+                              {t.assignee}
+                            </span>
+                          ) : (
+                            <span className="rounded border border-dashed px-1.5 py-0.5 text-[11px] text-[var(--text-muted)]">
+                              Unassigned
+                            </span>
+                          )}
                           {(() => {
                             const teamsUrl = getTaskTeamsUrl(t);
                             return teamsUrl ? (
@@ -604,7 +602,7 @@ export default function TasksPage() {
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 pt-1 border-t">
+                        <div className="flex items-center gap-2 pt-1 border-t">
                           <input
                             type="date"
                             value={t.due_date}
@@ -616,20 +614,6 @@ export default function TasksPage() {
                             aria-label="Due date"
                             className="rounded border bg-[var(--bg-app)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
                           />
-                          <select
-                            value={t.priority}
-                            onChange={(e) =>
-                              handleUpdateField(t.id, {
-                                priority: e.target.value as TaskPriority,
-                              })
-                            }
-                            aria-label="Priority"
-                            className="rounded border bg-[var(--bg-app)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
-                          >
-                            <option value="high">High</option>
-                            <option value="medium">Medium</option>
-                            <option value="low">Low</option>
-                          </select>
                         </div>
                       </div>
                     ))

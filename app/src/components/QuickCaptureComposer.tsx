@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useModals, useWorkspace } from "./ThemeProvider";
 import { WikiEditor } from "./WikiEditor";
+import { ProjectSelect } from "./ProjectSelect";
 import {
   normalizeFlexibleJsonPayload,
   tryParseFlexibleJson,
@@ -14,6 +15,7 @@ import {
   FileJson,
   Inbox,
   Send,
+  Upload,
 } from "lucide-react";
 
 export type CaptureMode = "capture" | "meeting" | "json";
@@ -52,6 +54,9 @@ export function QuickCaptureComposer({
   const [fetchedProjects, setFetchedProjects] = useState<Entity[]>([]);
   const [saving, setSaving] = useState(false);
   const [jsonError, setJsonError] = useState("");
+  const [fileError, setFileError] = useState("");
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (externalProjects) return;
@@ -77,6 +82,46 @@ export function QuickCaptureComposer({
     setBody("");
     setProjectId("");
     setJsonError("");
+    setFileError("");
+  };
+
+  const handleFileLoad = async (file: File) => {
+    setFileError("");
+    const lowerName = file.name.toLowerCase();
+    const isJson = lowerName.endsWith(".json");
+    const isMarkdownOrText =
+      lowerName.endsWith(".md") ||
+      lowerName.endsWith(".markdown") ||
+      lowerName.endsWith(".txt") ||
+      file.type.startsWith("text/");
+
+    if (mode === "json" && !isJson && !isMarkdownOrText) {
+      setFileError("Please select a .json file.");
+      return;
+    }
+    if (mode !== "json" && !isMarkdownOrText) {
+      setFileError("Please select a Markdown (.md) or text (.txt) file.");
+      return;
+    }
+
+    try {
+      const text = await file.text();
+      if (!text.trim()) {
+        setFileError(`"${file.name}" is empty.`);
+        return;
+      }
+      if (mode === "meeting") {
+        const selectedProj = projectId || null;
+        resetForm();
+        onSaved?.();
+        openImportMeeting(selectedProj, text);
+        return;
+      }
+      setBody(text);
+      if (mode === "json") setJsonError("");
+    } catch {
+      setFileError(`Could not read "${file.name}".`);
+    }
   };
 
   const handleImportJsonText = () => {
@@ -230,23 +275,75 @@ export function QuickCaptureComposer({
   );
 
   return (
-    <div className={isPanel ? "rounded-lg border bg-[var(--bg-card)] shadow-[var(--shadow-sm)]" : "space-y-3"}>
+    <div
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes("Files")) {
+          e.preventDefault();
+          if (!isDragging) setIsDragging(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsDragging(false);
+        }
+      }}
+      onDrop={(e) => {
+        setIsDragging(false);
+        const file = e.dataTransfer?.files?.[0];
+        if (file) {
+          e.preventDefault();
+          void handleFileLoad(file);
+        }
+      }}
+      className={`${
+        isPanel
+          ? "rounded-lg border bg-[var(--bg-card)] shadow-[var(--shadow-sm)]"
+          : "space-y-3"
+      } ${isDragging ? "ring-2 ring-emerald-500 border-emerald-500" : ""}`}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={
+          mode === "json"
+            ? ".json,application/json,text/plain"
+            : ".md,.markdown,.txt,text/markdown,text/plain"
+        }
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void handleFileLoad(file);
+        }}
+        className="hidden"
+      />
       {headerControls}
 
       <div className={isPanel ? "p-4 space-y-3" : "space-y-3"}>
         {mode === "meeting" && (
-          <select
-            value={projectId}
-            onChange={(e) => setProjectId(e.target.value)}
-            className="w-full rounded-md border bg-[var(--bg-inset)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-          >
-            <option value="">Auto-detect or link Project (optional)</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-2 flex-wrap">
+            <ProjectSelect
+              value={projectId}
+              projects={projects}
+              emptyOptionLabel="Auto-detect or link Project (optional)"
+              placeholder="Auto-detect or link Project (optional)"
+              ariaLabel="Meeting project"
+              onChange={setProjectId}
+              className="flex-1 min-w-[200px] rounded-md border bg-[var(--bg-inset)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5 text-[var(--status-success)]" />
+              Import .md File
+            </button>
+          </div>
+        )}
+        {fileError && (
+          <p className="text-xs text-rose-600 dark:text-rose-400">
+            {fileError}
+          </p>
         )}
 
         {mode === "json" ? (

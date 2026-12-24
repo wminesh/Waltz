@@ -10,6 +10,9 @@ interface AssigneeSelectProps {
   onChange: (nextValue: string) => void;
   ariaLabel?: string;
   className?: string;
+  emptyOptionLabel?: string;
+  placeholder?: string;
+  allowEmpty?: boolean;
 }
 
 /**
@@ -24,6 +27,9 @@ export function AssigneeSelect({
   onChange,
   ariaLabel = "Task owner",
   className = "rounded border bg-[var(--bg-inset)] px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-400",
+  emptyOptionLabel = "Unassigned",
+  placeholder = "Unassigned",
+  allowEmpty = true,
 }: AssigneeSelectProps) {
   const { canonicalValue, options } = useMemo(() => {
     const sorted = [...stakeholders].sort((a, b) =>
@@ -52,8 +58,8 @@ export function AssigneeSelect({
       value={canonicalValue}
       options={options}
       onChange={onChange}
-      emptyOptionLabel="Unassigned"
-      placeholder="Unassigned"
+      emptyOptionLabel={allowEmpty ? emptyOptionLabel : undefined}
+      placeholder={placeholder}
       searchPlaceholder="Search stakeholder..."
       noMatchesLabel="No matching stakeholder"
       ariaLabel={ariaLabel}

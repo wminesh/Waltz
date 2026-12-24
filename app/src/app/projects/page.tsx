@@ -14,7 +14,7 @@ import type {
   ProjectStatus,
   TaskItem,
 } from "@/lib/types";
-import { CheckSquare, FolderKanban, GitMerge, Plus } from "lucide-react";
+import { CheckSquare, FolderKanban, GitMerge, Plus, Search, X } from "lucide-react";
 
 const STATUSES: Array<{ value: ProjectStatus | ""; label: string }> = [
   { value: "", label: "All" },
@@ -31,6 +31,7 @@ export default function ProjectsPage() {
   const [projects, setProjects] = useState<Entity[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [creating, setCreating] = useState(false);
   const [merging, setMerging] = useState(false);
   const [mergeSuccess, setMergeSuccess] = useState("");
@@ -93,9 +94,16 @@ export default function ProjectsPage() {
     }
   };
 
-  const filtered = projects.filter((p) =>
-    statusFilter ? p.status === statusFilter : true
-  );
+  const q = searchQuery.trim().toLowerCase();
+  const filtered = projects.filter((p) => {
+    if (statusFilter && p.status !== statusFilter) return false;
+    if (!q) return true;
+    const hay = [p.title, p.meta.summary, p.meta.owner, p.quarter]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(q);
+  });
 
   const projectMap = new Map(projects.map((p) => [p.id, p]));
   const taskCountsByProject = new Map<
@@ -121,12 +129,13 @@ export default function ProjectsPage() {
     }
   }
 
-  const displayList = statusFilter
-    ? filtered
-    : filtered.filter(
-        (p) =>
-          !p.meta.parentProjectId || !projectMap.has(p.meta.parentProjectId)
-      );
+  const displayList =
+    statusFilter || q
+      ? filtered
+      : filtered.filter(
+          (p) =>
+            !p.meta.parentProjectId || !projectMap.has(p.meta.parentProjectId)
+        );
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -278,25 +287,54 @@ export default function ProjectsPage() {
         </form>
       )}
 
-      {/* Status Filter */}
-      <div className="inline-flex rounded-md border bg-[var(--bg-inset)] p-0.5 flex-wrap">
-        {STATUSES.map((s) => (
-          <button
-            key={s.label}
-            type="button"
-            onClick={() => setStatusFilter(s.value)}
-            className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-              statusFilter === s.value
-                ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            {s.label}
-          </button>
-        ))}
+      {/* Status Filter & Search */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="inline-flex rounded-md border bg-[var(--bg-inset)] p-0.5 flex-wrap">
+          {STATUSES.map((s) => (
+            <button
+              key={s.label}
+              type="button"
+              onClick={() => setStatusFilter(s.value)}
+              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
+                statusFilter === s.value
+                  ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative w-full sm:w-64">
+          <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search projects..."
+            aria-label="Search projects"
+            className="w-full rounded-md border bg-[var(--bg-card)] pl-8 pr-7 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-strong)]"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Project Cards */}
+      {displayList.length === 0 ? (
+        <div className="rounded-lg border bg-[var(--bg-card)] p-8 text-center text-xs text-[var(--text-muted)]">
+          No projects match{q ? ` "${searchQuery.trim()}"` : " this filter"}.
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         {displayList.map((p) => {
           const slices = slicesByParent.get(p.id) || [];
@@ -400,6 +438,7 @@ export default function ProjectsPage() {
           );
         })}
       </div>
+      )}
     </div>
   );
 }

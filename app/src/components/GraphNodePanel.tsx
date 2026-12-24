@@ -6,6 +6,7 @@ import { useWorkspace } from "@/components/ThemeProvider";
 import { EntityTypeBadge } from "@/components/EntityBadge";
 import { MarkdownView } from "@/components/MarkdownView";
 import { BriefingDrawer } from "@/components/BriefingDrawer";
+import { ProjectSelect } from "@/components/ProjectSelect";
 import { cleanTaskTitle } from "@/lib/parser";
 import type { Entity, EntityLink, GraphNode, TaskItem } from "@/lib/types";
 import {
@@ -287,36 +288,22 @@ export function GraphNodePanel({
         {/* Project Link (always available for meetings, decisions, captures, notes) */}
         {isProjectLinkable && allProjects.length > 0 && (
           <div className="pt-3 border-t space-y-1.5">
-            <label
-              htmlFor={`graph-project-link-${node.id}`}
-              className="block text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]"
-            >
+            <span className="block text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Linked Project
-            </label>
-            <select
-              id={`graph-project-link-${node.id}`}
+            </span>
+            <ProjectSelect
               value={meta?.projectId || ""}
+              projects={allProjects}
+              allowEmpty={node.type !== "decision"}
+              emptyOptionLabel="No project linked…"
+              placeholder="Select a project…"
+              ariaLabel="Linked Project"
               disabled={triageBusy || !entity}
-              onChange={(e) => {
-                onLinkProject(node.id, e.target.value);
+              onChange={(nextProjectId) => {
+                onLinkProject(node.id, nextProjectId);
               }}
-              className="w-full rounded-md border bg-[var(--bg-app)] px-2 py-1 text-xs disabled:opacity-50"
-            >
-              {node.type !== "decision" ? (
-                <option value="">No project linked…</option>
-              ) : (
-                !meta?.projectId && (
-                  <option value="" disabled>
-                    Select a project…
-                  </option>
-                )
-              )}
-              {allProjects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
+              className="w-full rounded-md border bg-[var(--bg-app)] px-2 py-1 text-xs"
+            />
           </div>
         )}
 
