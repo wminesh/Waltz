@@ -30,9 +30,36 @@ if [[ ! -d node_modules ]]; then
   fi
 fi
 
-if [[ ! -f .next/BUILD_ID ]]; then
+BUILD_ID_FILE=".next/BUILD_ID"
+BUILD_SHA_FILE=".next/BUILD_GIT_SHA"
+CURRENT_SHA=""
+if command -v git >/dev/null 2>&1 && git -C "$ROOT_DIR" rev-parse HEAD >/dev/null 2>&1; then
+  CURRENT_SHA="$(git -C "$ROOT_DIR" rev-parse HEAD)"
+fi
+
+NEEDS_BUILD=false
+if [[ ! -f "$BUILD_ID_FILE" ]]; then
+  NEEDS_BUILD=true
+elif [[ -n "$CURRENT_SHA" ]] && [[ "$(cat "$BUILD_SHA_FILE" 2>/dev/null || true)" != "$CURRENT_SHA" ]]; then
+  NEEDS_BUILD=true
+elif [[ -n "$(find src -type f -newer "$BUILD_ID_FILE" -print -quit 2>/dev/null)" ]] || [[ package.json -nt "$BUILD_ID_FILE" ]]; then
+  NEEDS_BUILD=true
+fi
+
+if [[ "$NEEDS_BUILD" == true ]]; then
+  EXISTING_PIDS="$(lsof -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -n "$EXISTING_PIDS" ]]; then
+    echo "==> Stopping previous Waltz server on port $PORT..."
+    echo "$EXISTING_PIDS" | xargs kill 2>/dev/null || true
+    sleep 1
+  fi
+
   echo "==> Building Waltz..."
+  rm -rf .next
   npm run build
+  if [[ -n "$CURRENT_SHA" ]]; then
+    printf '%s\n' "$CURRENT_SHA" > "$BUILD_SHA_FILE"
+  fi
 fi
 
 if lsof -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
