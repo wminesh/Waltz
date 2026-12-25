@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -275,7 +276,7 @@ export function StakeholderPrepDrawer() {
                     {brief.pendingDecisions.map((d) => (
                       <Link
                         key={d.id}
-                        href={`/entity/${d.id}`}
+                        href={entityHref(d.id)}
                         onClick={closeStakeholderPrep}
                         className="flex items-center justify-between gap-2 rounded-lg border bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] px-3 py-2 transition-colors"
                       >
@@ -313,7 +314,7 @@ export function StakeholderPrepDrawer() {
                           className="rounded-lg border bg-[var(--bg-card)] p-3 space-y-1.5"
                         >
                           <Link
-                            href={`/entity/${m.meeting.id}`}
+                            href={entityHref(m.meeting.id)}
                             onClick={closeStakeholderPrep}
                             className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-text)] hover:underline"
                           >
@@ -367,7 +368,7 @@ export function StakeholderPrepDrawer() {
                     {brief.recentMentions.slice(0, 6).map((link) => (
                       <Link
                         key={link.source_id}
-                        href={`/entity/${link.source_id}`}
+                        href={entityHref(link.source_id)}
                         onClick={closeStakeholderPrep}
                         className="block rounded-lg border bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] px-3 py-2 transition-colors"
                       >

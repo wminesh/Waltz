@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React from "react";
 import Link from "next/link";
@@ -43,7 +44,7 @@ export function MarkdownView({
           return (
             <Link
               key={i}
-              href={`/entity/${target.id}`}
+              href={entityHref(target.id)}
               className="inline-flex items-center rounded bg-indigo-500/12 px-1.5 py-0.5 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/20 font-medium transition-colors"
             >
               {display}

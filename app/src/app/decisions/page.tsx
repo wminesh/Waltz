@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
@@ -117,7 +118,7 @@ export default function DecisionsPage() {
       setRationaleText("");
       setTeamsLink("");
       triggerRefresh();
-      router.push(`/entity/${entity.id}`);
+      router.push(entityHref(entity.id));
     } else {
       const err = await res.json().catch(() => null);
       setFormError(err?.error || "Failed to save decision.");
@@ -332,7 +333,7 @@ export default function DecisionsPage() {
                 >
                   <td className="py-3 px-4">
                     <Link
-                      href={`/entity/${d.id}`}
+                      href={entityHref(d.id)}
                       className="font-medium text-[var(--text-primary)] hover:text-[var(--accent-text)] transition-colors"
                     >
                       {d.title}
@@ -349,7 +350,7 @@ export default function DecisionsPage() {
                   <td className="py-3 px-4 text-xs text-[var(--text-secondary)]">
                     {d.meta.projectId && projectMap.get(d.meta.projectId) ? (
                       <Link
-                        href={`/entity/${d.meta.projectId}`}
+                        href={entityHref(d.meta.projectId)}
                         className="rounded border bg-[var(--bg-inset)] px-1.5 py-0.5 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
                       >
                         {projectMap.get(d.meta.projectId)}

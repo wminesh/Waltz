@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -677,7 +678,7 @@ export default function GraphPage() {
                 y,
                 sizeByRef.current
               );
-              if (hit) router.push(`/entity/${hit.id}`);
+              if (hit) router.push(entityHref(hit.id));
             }}
           />
 

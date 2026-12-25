@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
@@ -524,7 +525,7 @@ export default function TasksPage() {
                             }`;
                             return targetId ? (
                               <Link
-                                href={`/entity/${targetId}`}
+                                href={entityHref(targetId)}
                                 title="Open source page"
                                 className={`${titleCls} hover:text-[var(--accent-text)] hover:underline`}
                               >
@@ -561,7 +562,7 @@ export default function TasksPage() {
                         <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--text-muted)]">
                           {t.project_title && t.project_id && (
                             <Link
-                              href={`/entity/${t.project_id}`}
+                              href={entityHref(t.project_id)}
                               className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] truncate max-w-[160px]"
                             >
                               {t.project_title}
@@ -593,7 +594,7 @@ export default function TasksPage() {
                           })()}
                           {t.source_entity_id && t.source_entity_title && (
                             <Link
-                              href={`/entity/${t.source_entity_id}`}
+                              href={entityHref(t.source_entity_id)}
                               className="inline-flex items-center gap-0.5 hover:text-[var(--accent-text)] truncate max-w-[180px]"
                             >
                               {t.source_entity_title}
@@ -660,7 +661,7 @@ export default function TasksPage() {
                       }`;
                       return targetId ? (
                         <Link
-                          href={`/entity/${targetId}`}
+                          href={entityHref(targetId)}
                           title="Open source page"
                           className={`${titleCls} hover:text-[var(--accent-text)] hover:underline`}
                         >
@@ -712,7 +713,7 @@ export default function TasksPage() {
                       })()}
                       {t.source_entity_id && t.source_entity_title && (
                         <Link
-                          href={`/entity/${t.source_entity_id}`}
+                          href={entityHref(t.source_entity_id)}
                           className="inline-flex items-center gap-0.5 hover:text-[var(--accent-text)]"
                         >
                           From: {t.source_entity_title}

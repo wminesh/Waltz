@@ -1,3 +1,4 @@
+import { entityHref } from "@/lib/static-mode";
 import React from "react";
 import Link from "next/link";
 import type { EntityLink, EntityType } from "@/lib/types";
@@ -41,7 +42,7 @@ export function BacklinksPanel({
           {backlinks.map((bl) => (
             <Link
               key={bl.source_id}
-              href={`/entity/${bl.source_id}`}
+              href={entityHref(bl.source_id)}
               className="block rounded-md border bg-[var(--bg-inset)]/60 p-3 hover:border-[var(--border-strong)] transition-colors group"
             >
               <div className="flex items-center justify-between gap-2 mb-1">

@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -205,7 +206,7 @@ export function ImportMeetingModal() {
       }
       triggerRefresh();
       closeModal();
-      router.push(`/entity/${data.result.meetingId}`);
+      router.push(entityHref(data.result.meetingId));
     } catch {
       setError("Network error while saving imported report");
     } finally {

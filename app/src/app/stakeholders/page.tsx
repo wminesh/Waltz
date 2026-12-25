@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -74,7 +75,7 @@ export default function StakeholdersPage() {
       setEmail("");
       setTeamsLink("");
       triggerRefresh();
-      router.push(`/entity/${entity.id}`);
+      router.push(entityHref(entity.id));
     }
   };
 
@@ -251,13 +252,13 @@ export default function StakeholdersPage() {
           return (
             <div
               key={s.id}
-              onClick={() => router.push(`/entity/${s.id}`)}
+              onClick={() => router.push(entityHref(s.id))}
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  router.push(`/entity/${s.id}`);
+                  router.push(entityHref(s.id));
                 }
               }}
               className="group rounded-lg border bg-[var(--bg-card)] p-4 shadow-[var(--shadow-sm)] hover:border-[var(--border-strong)] transition-colors space-y-2 cursor-pointer flex flex-col justify-between"

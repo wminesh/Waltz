@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -326,7 +327,7 @@ export function ProjectDetailView({
             projectSlices.map((sl) => (
               <Link
                 key={sl.id}
-                href={`/entity/${sl.id}`}
+                href={entityHref(sl.id)}
                 className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--bg-hover)]/40 transition-colors"
               >
                 <div className="min-w-0">
@@ -398,7 +399,7 @@ export function ProjectDetailView({
                   />
                   {t.source_entity_id && t.source_entity_id !== entity.id ? (
                     <Link
-                      href={`/entity/${t.source_entity_id}`}
+                      href={entityHref(t.source_entity_id)}
                       className={`text-sm hover:text-[var(--accent-text)] hover:underline truncate ${
                         t.done
                           ? "line-through text-[var(--text-muted)]"

@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -178,7 +179,7 @@ export function GraphNodePanel({
 
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <Link
-            href={`/entity/${node.id}`}
+            href={entityHref(node.id)}
             className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
           >
             Open {node.type}

@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useState } from "react";
 import Link from "next/link";
@@ -387,7 +388,7 @@ export function MeetingActionsAndDecisions({
             decisions.map((d) => (
               <Link
                 key={d.id}
-                href={`/entity/${d.id}`}
+                href={entityHref(d.id)}
                 className="flex items-start justify-between gap-3 px-4 py-3 hover:bg-[var(--bg-hover)]/40"
               >
                 <div className="min-w-0">

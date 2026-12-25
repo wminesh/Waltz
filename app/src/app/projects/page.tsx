@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
@@ -90,7 +91,7 @@ export default function ProjectsPage() {
       setNewParentId("");
       setCreating(false);
       triggerRefresh();
-      router.push(`/entity/${entity.id}`);
+      router.push(entityHref(entity.id));
     }
   };
 
@@ -357,7 +358,7 @@ export default function ProjectsPage() {
               <div className="space-y-2">
                 {parent && (
                   <Link
-                    href={`/entity/${parent.id}`}
+                    href={entityHref(parent.id)}
                     className="inline-block font-mono text-[10px] text-[var(--text-muted)] hover:text-[var(--accent-text)]"
                   >
                     ↳ Slice of {parent.title}
@@ -365,7 +366,7 @@ export default function ProjectsPage() {
                 )}
                 <div className="flex items-start justify-between gap-2">
                   <Link
-                    href={`/entity/${p.id}`}
+                    href={entityHref(p.id)}
                     className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] hover:text-[var(--accent-text)] transition-colors"
                   >
                     {p.title}
@@ -390,7 +391,7 @@ export default function ProjectsPage() {
                       {slices.map((sl) => (
                         <Link
                           key={sl.id}
-                          href={`/entity/${sl.id}`}
+                          href={entityHref(sl.id)}
                           className="flex items-center justify-between gap-2 rounded px-1.5 py-1 text-xs hover:bg-[var(--bg-hover)] transition-colors"
                         >
                           <span className="truncate text-[var(--text-primary)]">

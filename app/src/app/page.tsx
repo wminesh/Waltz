@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -237,7 +238,7 @@ export default function InboxPage() {
           kind: "blocker",
           label: p.title,
           detail: "Blocked project",
-          href: `/entity/${p.id}`,
+          href: entityHref(p.id),
         });
       } else if (p.status === "in_progress") {
         const ageDays = Math.floor(
@@ -249,7 +250,7 @@ export default function InboxPage() {
             kind: "stale_project",
             label: p.title,
             detail: `Stale (${ageDays}d since update)`,
-            href: `/entity/${p.id}`,
+            href: entityHref(p.id),
           });
         }
       }
@@ -266,7 +267,7 @@ export default function InboxPage() {
             kind: "stale_capture",
             label: c.title,
             detail: `Unprocessed (${ageDays}d old)`,
-            href: `/entity/${c.id}`,
+            href: entityHref(c.id),
           });
         }
       }
@@ -278,7 +279,7 @@ export default function InboxPage() {
         kind: "blocker",
         label: mb.blocker,
         detail: `Blocker · ${mb.meetingTitle}`,
-        href: `/entity/${mb.meetingId}`,
+        href: entityHref(mb.meetingId),
       });
     }
 
@@ -339,7 +340,7 @@ export default function InboxPage() {
     });
     if (res.ok) {
       triggerRefresh();
-      router.push(`/entity/${id}`);
+      router.push(entityHref(id));
     }
   };
 
@@ -360,7 +361,7 @@ export default function InboxPage() {
       setConvertTarget(null);
       setConvertProjectId("");
       triggerRefresh();
-      router.push(`/entity/${targetId}`);
+      router.push(entityHref(targetId));
     }
   };
 

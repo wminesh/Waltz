@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
@@ -191,7 +192,7 @@ export function InboxTriageColumn({
                     <EntityTypeBadge type={item.type} />
                     <StatusBadge status={item.status} />
                     <Link
-                      href={`/entity/${item.id}`}
+                      href={entityHref(item.id)}
                       className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] hover:text-[var(--accent-text)] transition-colors truncate"
                     >
                       {item.title}
@@ -364,7 +365,7 @@ export function InboxTriageColumn({
                     Updated {item.updated_at.slice(0, 10)}
                   </span>
                   <Link
-                    href={`/entity/${item.id}`}
+                    href={entityHref(item.id)}
                     className="font-medium hover:text-[var(--accent-text)] transition-colors"
                   >
                     Open detail &amp; backlinks →

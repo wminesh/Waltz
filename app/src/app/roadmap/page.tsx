@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -226,7 +227,7 @@ export default function RoadmapPage() {
                           )}
                           <div className="flex items-start justify-between gap-1.5">
                             <Link
-                              href={`/entity/${p.id}`}
+                              href={entityHref(p.id)}
                               className="text-xs font-semibold text-[var(--text-primary)] hover:text-[var(--accent-text)] leading-snug transition-colors"
                             >
                               {p.title}

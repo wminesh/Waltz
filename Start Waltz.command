@@ -7,11 +7,22 @@ PORT="${PORT:-3000}"
 URL="http://localhost:$PORT"
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/sbin:$PATH"
-trap 'echo ""; echo "Error: Waltz failed to start (exit code $?)."; read -r -p "Press Enter to close..."' ERR
+trap 'rc=$?; echo ""; echo "Error: Waltz failed to start (exit code $rc)."; read -r -p "Press Enter to close..."' ERR
 if [[ -s "$HOME/.nvm/nvm.sh" ]]; then
+  set +u
   # shellcheck disable=SC1091
   source "$HOME/.nvm/nvm.sh"
+  set -u
 fi
+
+open_browser() {
+  local target_url="$1"
+  if [[ -d "/Applications/Google Chrome.app" ]]; then
+    open -a "Google Chrome" "$target_url"
+  else
+    open "$target_url"
+  fi
+}
 
 if ! command -v npm >/dev/null 2>&1; then
   echo "Error: Node.js / npm was not found in PATH."
@@ -65,7 +76,6 @@ if [[ "$NEEDS_BUILD" == true ]]; then
   fi
 
   echo "==> Building Waltz..."
-  rm -rf .next
   npm run build
   if [[ -n "$CURRENT_SHA" ]]; then
     printf '%s\n' "$CURRENT_SHA" > "$BUILD_SHA_FILE"
@@ -74,7 +84,7 @@ fi
 
 if lsof -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
   echo "==> Waltz is already running at $URL"
-  open "$URL"
+  open_browser "$URL"
   exit 0
 fi
 
@@ -82,12 +92,12 @@ echo "==> Starting Waltz at $URL..."
 (
   for _ in {1..30}; do
     if curl -sSf "$URL" >/dev/null 2>&1; then
-      open "$URL"
+      open_browser "$URL"
       exit 0
     fi
     sleep 0.5
   done
-  open "$URL"
+  open_browser "$URL"
 ) &
 
 exec npm run start

@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React from "react";
 import Link from "next/link";
@@ -114,7 +115,7 @@ export function DailyCommandColumn({
                         </span>
                         {t.project_title && t.project_id && (
                           <Link
-                            href={`/entity/${t.project_id}`}
+                            href={entityHref(t.project_id)}
                             className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
                           >
                             {t.project_title}
@@ -123,7 +124,7 @@ export function DailyCommandColumn({
                         {t.assignee &&
                           (stk ? (
                             <Link
-                              href={`/entity/${stk.id}`}
+                              href={entityHref(stk.id)}
                               className="rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 px-1.5 py-0.5 hover:bg-rose-500/20 transition-colors"
                             >
                               {t.assignee}
@@ -135,7 +136,7 @@ export function DailyCommandColumn({
                           ))}
                         {t.source_entity_id && t.source_entity_title && (
                           <Link
-                            href={`/entity/${t.source_entity_id}`}
+                            href={entityHref(t.source_entity_id)}
                             className="inline-flex items-center gap-0.5 hover:text-[var(--accent-text)] transition-colors"
                           >
                             From: {t.source_entity_title}
@@ -237,7 +238,7 @@ export function DailyCommandColumn({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <Link
-                        href={`/entity/${d.id}`}
+                        href={entityHref(d.id)}
                         className="text-xs font-medium text-[var(--text-primary)] hover:text-amber-600 dark:hover:text-amber-400 truncate"
                       >
                         {d.title}
@@ -246,7 +247,7 @@ export function DailyCommandColumn({
                       {d.meta.projectId &&
                         entitiesById.get(d.meta.projectId) && (
                           <Link
-                            href={`/entity/${d.meta.projectId}`}
+                            href={entityHref(d.meta.projectId)}
                             className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 text-[10px] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                           >
                             {entitiesById.get(d.meta.projectId)?.title}
@@ -282,7 +283,7 @@ export function DailyCommandColumn({
             {blockedProjects.map((p) => (
               <Link
                 key={p.id}
-                href={`/entity/${p.id}`}
+                href={entityHref(p.id)}
                 className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-[var(--bg-hover)]/40"
               >
                 <div className="flex items-center gap-2 min-w-0">
@@ -298,7 +299,7 @@ export function DailyCommandColumn({
             {meetingBlockers.map((b, idx) => (
               <Link
                 key={`${b.meetingId}-${idx}`}
-                href={`/entity/${b.meetingId}`}
+                href={entityHref(b.meetingId)}
                 className="flex items-start gap-2.5 px-4 py-2.5 hover:bg-[var(--bg-hover)]/40"
               >
                 <AlertOctagon className="w-3.5 h-3.5 text-rose-500 mt-0.5 shrink-0" />
@@ -342,7 +343,7 @@ export function DailyCommandColumn({
             {plannedAndNowProjects.map((p) => (
               <Link
                 key={p.id}
-                href={`/entity/${p.id}`}
+                href={entityHref(p.id)}
                 className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-[var(--bg-hover)]/40"
               >
                 <div className="min-w-0">

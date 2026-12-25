@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
@@ -92,7 +93,7 @@ export default function MeetingsPage() {
       setBlockersText("");
       setBody("- [ ] ");
       triggerRefresh();
-      router.push(`/entity/${entity.id}`);
+      router.push(entityHref(entity.id));
     }
   };
 
@@ -248,7 +249,7 @@ export default function MeetingsPage() {
           visibleMeetings.map((m) => (
           <Link
             key={m.id}
-            href={`/entity/${m.id}`}
+            href={entityHref(m.id)}
             className="group block rounded-lg border bg-[var(--bg-card)] p-4 shadow-[var(--shadow-sm)] hover:border-[var(--border-strong)] transition-colors"
           >
             <div className="flex items-center justify-between gap-2 mb-1.5">

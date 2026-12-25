@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useModals, useTheme, useWorkspace } from "./ThemeProvider";
+import { downloadStaticExport } from "@/lib/static-api";
+import { entityHref, isStaticMode } from "@/lib/static-mode";
 import { CommandPalette } from "./CommandPalette";
 import { ImportMeetingModal } from "./ImportMeetingModal";
 import { ImportJsonModal } from "./ImportJsonModal";
@@ -11,9 +13,13 @@ import { QuickCaptureModal } from "./QuickCaptureModal";
 import { AutoSaveIndicator } from "./AutoSaveIndicator";
 import { TrashDrawer } from "./TrashDrawer";
 import { StakeholderPrepDrawer } from "./StakeholderPrepDrawer";
+import { groupProjectsWithSlices } from "@/lib/project-filter";
+import type { Entity } from "@/lib/types";
 import {
   CalendarDays,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   ChevronUp,
   Database,
   Download,
@@ -45,11 +51,14 @@ interface MetaCounts {
   };
 }
 
+type ExpandableSectionKey = "project" | "meeting" | "stakeholder";
+
 interface NavItem {
   href: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: number;
+  expandKey?: ExpandableSectionKey;
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -66,20 +75,94 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { refreshTick, triggerRefresh } = useWorkspace();
   const [collapsed, setCollapsed] = useState(false);
   const [meta, setMeta] = useState<MetaCounts | null>(null);
+  const [sidebarEntities, setSidebarEntities] = useState<Entity[]>([]);
+  const [sectionOverrides, setSectionOverrides] = useState<
+    Partial<Record<ExpandableSectionKey, boolean>>
+  >({});
   const [clearingSample, setClearingSample] = useState(false);
   const [dataMenuOpen, setDataMenuOpen] = useState(false);
   const dataMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/meta", { signal: controller.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!controller.signal.aborted && d) setMeta(d);
+    Promise.all([
+      fetch("/api/meta", { signal: controller.signal }),
+      fetch("/api/entities", { signal: controller.signal }),
+    ])
+      .then(async ([metaRes, entRes]) => {
+        if (controller.signal.aborted) return;
+        if (metaRes.ok) {
+          const d = await metaRes.json();
+          setMeta(d);
+        }
+        if (entRes.ok) {
+          const d = await entRes.json();
+          setSidebarEntities(d.entities || []);
+        }
       })
       .catch(() => {});
     return () => controller.abort();
   }, [refreshTick]);
+
+  const activeEntityId = pathname.startsWith("/entity/")
+    ? pathname.slice("/entity/".length).split("/")[0]
+    : null;
+
+  const activeEntity = useMemo(
+    () =>
+      activeEntityId
+        ? sidebarEntities.find((e) => e.id === activeEntityId) ?? null
+        : null,
+    [activeEntityId, sidebarEntities]
+  );
+
+  const navProjects = useMemo(() => {
+    const activeProjects = sidebarEntities.filter(
+      (e) =>
+        e.type === "project" &&
+        (e.status !== "shipped" || e.id === activeEntityId)
+    );
+    return groupProjectsWithSlices(activeProjects);
+  }, [sidebarEntities, activeEntityId]);
+
+  const { navMeetings, hasMoreMeetings } = useMemo(() => {
+    const meetings = sidebarEntities
+      .filter((e) => e.type === "meeting")
+      .sort((a, b) => {
+        const da = a.meta.date || a.created_at.slice(0, 10);
+        const db = b.meta.date || b.created_at.slice(0, 10);
+        if (da !== db) return db.localeCompare(da);
+        return b.updated_at.localeCompare(a.updated_at);
+      });
+    return {
+      navMeetings: meetings.slice(0, 8),
+      hasMoreMeetings: meetings.length > 8,
+    };
+  }, [sidebarEntities]);
+
+  const navStakeholders = useMemo(
+    () =>
+      sidebarEntities
+        .filter((e) => e.type === "stakeholder")
+        .sort((a, b) => a.title.localeCompare(b.title)),
+    [sidebarEntities]
+  );
+
+  const autoExpandedKey: ExpandableSectionKey | null = useMemo(() => {
+    if (pathname.startsWith("/projects") || activeEntity?.type === "project") {
+      return "project";
+    }
+    if (pathname.startsWith("/meetings") || activeEntity?.type === "meeting") {
+      return "meeting";
+    }
+    if (
+      pathname.startsWith("/stakeholders") ||
+      activeEntity?.type === "stakeholder"
+    ) {
+      return "stakeholder";
+    }
+    return null;
+  }, [pathname, activeEntity]);
 
   useEffect(() => {
     if (!dataMenuOpen) return;
@@ -136,7 +219,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     {
       label: "Strategy",
       items: [
-        { href: "/projects", label: "Projects", icon: FolderKanban },
+        {
+          href: "/projects",
+          label: "Projects",
+          icon: FolderKanban,
+          expandKey: "project",
+        },
         { href: "/roadmap", label: "Roadmap", icon: MapIcon },
         { href: "/decisions", label: "Decisions", icon: GitCommitHorizontal },
       ],
@@ -144,8 +232,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     {
       label: "Context",
       items: [
-        { href: "/meetings", label: "Meetings", icon: CalendarDays },
-        { href: "/stakeholders", label: "Stakeholders", icon: Users },
+        {
+          href: "/meetings",
+          label: "Meetings",
+          icon: CalendarDays,
+          expandKey: "meeting",
+        },
+        {
+          href: "/stakeholders",
+          label: "Stakeholders",
+          icon: Users,
+          expandKey: "stakeholder",
+        },
         { href: "/graph", label: "Graph", icon: GitBranch },
       ],
     },
@@ -224,46 +322,182 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 const active =
                   item.href === "/"
                     ? pathname === "/"
-                    : pathname.startsWith(item.href);
+                    : pathname.startsWith(item.href) ||
+                      (item.expandKey !== undefined &&
+                        activeEntity?.type === item.expandKey);
+                const expandKey = item.expandKey;
+                const isExpanded =
+                  !collapsed &&
+                  expandKey !== undefined &&
+                  (sectionOverrides[expandKey] ??
+                    autoExpandedKey === expandKey);
+
                 return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    title={collapsed ? item.label : undefined}
-                    className={`flex items-center justify-between rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
-                      collapsed ? "justify-center px-0" : ""
-                    } ${
-                      active
-                        ? "bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border)] shadow-[var(--shadow-sm)]"
-                        : "border border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          active
-                            ? "text-[var(--accent-text)]"
-                            : "text-[var(--text-muted)]"
+                  <div key={item.href} className="space-y-0.5">
+                    <div
+                      className={`flex items-center rounded-md text-[13px] font-medium transition-colors ${
+                        collapsed ? "justify-center" : ""
+                      } ${
+                        active
+                          ? "bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border)] shadow-[var(--shadow-sm)]"
+                          : "border border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <Link
+                        href={item.href}
+                        title={collapsed ? item.label : undefined}
+                        className={`flex-1 flex items-center justify-between min-w-0 py-1.5 ${
+                          collapsed ? "justify-center px-0" : "pl-2.5 pr-1.5"
                         }`}
-                      />
-                      {!collapsed && (
-                        <span className="truncate">{item.label}</span>
-                      )}
-                    </span>
-                    {!collapsed &&
-                      item.badge !== undefined &&
-                      item.badge > 0 && (
-                        <span
-                          className={`ml-2 font-mono tabular-nums text-[10px] font-medium px-1.5 py-0.5 rounded ${
-                            active
-                              ? "bg-[var(--accent-soft)] text-[var(--accent-text)]"
-                              : "bg-[var(--bg-hover)] text-[var(--text-secondary)]"
-                          }`}
-                        >
-                          {item.badge}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${
+                              active
+                                ? "text-[var(--accent-text)]"
+                                : "text-[var(--text-muted)]"
+                            }`}
+                          />
+                          {!collapsed && (
+                            <span className="truncate">{item.label}</span>
+                          )}
                         </span>
+                        {!collapsed &&
+                          item.badge !== undefined &&
+                          item.badge > 0 && (
+                            <span
+                              className={`ml-2 font-mono tabular-nums text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                                active
+                                  ? "bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                                  : "bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                              }`}
+                            >
+                              {item.badge}
+                            </span>
+                          )}
+                      </Link>
+                      {!collapsed && expandKey && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSectionOverrides((prev) => ({
+                              ...prev,
+                              [expandKey]: !isExpanded,
+                            }))
+                          }
+                          aria-label={
+                            isExpanded
+                              ? `Collapse ${item.label}`
+                              : `Expand ${item.label}`
+                          }
+                          aria-expanded={isExpanded}
+                          className="p-1 mr-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          )}
+                        </button>
                       )}
-                  </Link>
+                    </div>
+
+                    {isExpanded && expandKey === "project" && (
+                      <div className="ml-3 pl-2.5 border-l border-[var(--border)] space-y-0.5 py-0.5">
+                        {navProjects.length === 0 ? (
+                          <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">
+                            No active projects
+                          </div>
+                        ) : (
+                          navProjects.map(({ project, isSlice }) => {
+                            const isCurrent = activeEntityId === project.id;
+                            return (
+                              <Link
+                                key={project.id}
+                                href={entityHref(project.id)}
+                                title={project.title}
+                                className={`block truncate rounded px-2 py-1 text-[12px] transition-colors ${
+                                  isSlice ? "pl-4" : ""
+                                } ${
+                                  isCurrent
+                                    ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-medium"
+                                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                }`}
+                              >
+                                {isSlice ? `↳ ${project.title}` : project.title}
+                              </Link>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+
+                    {isExpanded && expandKey === "meeting" && (
+                      <div className="ml-3 pl-2.5 border-l border-[var(--border)] space-y-0.5 py-0.5">
+                        {navMeetings.length === 0 ? (
+                          <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">
+                            No meetings yet
+                          </div>
+                        ) : (
+                          <>
+                            {navMeetings.map((m) => {
+                              const isCurrent = activeEntityId === m.id;
+                              return (
+                                <Link
+                                  key={m.id}
+                                  href={entityHref(m.id)}
+                                  title={m.title}
+                                  className={`block truncate rounded px-2 py-1 text-[12px] transition-colors ${
+                                    isCurrent
+                                      ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-medium"
+                                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                  }`}
+                                >
+                                  {m.title}
+                                </Link>
+                              );
+                            })}
+                            {hasMoreMeetings && (
+                              <Link
+                                href="/meetings"
+                                className="block px-2 py-1 text-[11px] text-[var(--accent-text)] hover:underline"
+                              >
+                                All meetings →
+                              </Link>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {isExpanded && expandKey === "stakeholder" && (
+                      <div className="ml-3 pl-2.5 border-l border-[var(--border)] space-y-0.5 py-0.5">
+                        {navStakeholders.length === 0 ? (
+                          <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">
+                            No stakeholders yet
+                          </div>
+                        ) : (
+                          navStakeholders.map((s) => {
+                            const isCurrent = activeEntityId === s.id;
+                            return (
+                              <Link
+                                key={s.id}
+                                href={entityHref(s.id)}
+                                title={s.title}
+                                className={`block truncate rounded px-2 py-1 text-[12px] transition-colors ${
+                                  isCurrent
+                                    ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-medium"
+                                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                }`}
+                              >
+                                {s.title}
+                              </Link>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -314,7 +548,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <a
                 href="/api/export/json"
                 download
-                onClick={() => setDataMenuOpen(false)}
+                onClick={(e) => {
+                  if (isStaticMode()) {
+                    e.preventDefault();
+                    void downloadStaticExport("json");
+                  }
+                  setDataMenuOpen(false);
+                }}
                 className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
               >
                 <FileJson className="w-3.5 h-3.5 text-[var(--text-muted)]" />
@@ -334,7 +574,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <a
                 href="/api/export"
                 download
-                onClick={() => setDataMenuOpen(false)}
+                onClick={(e) => {
+                  if (isStaticMode()) {
+                    e.preventDefault();
+                    void downloadStaticExport("zip");
+                  }
+                  setDataMenuOpen(false);
+                }}
                 className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
               >
                 <Download className="w-3.5 h-3.5 text-[var(--text-muted)]" />

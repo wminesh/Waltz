@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useState } from "react";
 import Link from "next/link";
@@ -182,7 +183,7 @@ export function EditTaskModal({
           <div className="text-xs text-[var(--text-muted)] pt-1">
             Source:{" "}
             <Link
-              href={`/entity/${task.source_entity_id}`}
+              href={entityHref(task.source_entity_id)}
               onClick={onClose}
               className="text-[var(--accent-text)] hover:underline inline-flex items-center gap-0.5"
             >

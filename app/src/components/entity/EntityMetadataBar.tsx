@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useState } from "react";
 import Link from "next/link";
@@ -153,7 +154,7 @@ export function EntityMetadataBar({
               </select>
             ) : parentProject ? (
               <Link
-                href={`/entity/${parentProject.id}`}
+                href={entityHref(parentProject.id)}
                 className="inline-flex items-center gap-1 rounded bg-indigo-500/10 px-2 py-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
               >
                 ↳ Slice of {parentProject.title}
@@ -500,15 +501,11 @@ export function EntityMetadataBar({
               className="mt-1 w-full rounded border bg-[var(--bg-app)] px-2 py-1"
             />
           ) : teamsUrl ? (
-            <a
-              href={teamsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-0.5 inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-300 hover:underline"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              Message on Teams
-            </a>
+            <span className="font-medium text-[var(--text-secondary)]">
+              {entity.meta.teamsLink && /^https?:\/\//i.test(entity.meta.teamsLink)
+                ? "Custom Teams link"
+                : "Auto-linked via email"}
+            </span>
           ) : (
             <span className="text-[var(--text-muted)]">
               Add email ID to link

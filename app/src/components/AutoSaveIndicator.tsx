@@ -3,6 +3,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useAutosave, useModals } from "./ThemeProvider";
 import { loadBrowserSnapshot } from "@/lib/autosave-client";
+import { downloadStaticExport } from "@/lib/static-api";
+import { isStaticMode } from "@/lib/static-mode";
 import {
   Check,
   Download,
@@ -239,6 +241,12 @@ export function AutoSaveIndicator() {
             <a
               href="/api/autosave?download=1"
               download="waltz-latest-autosave.json"
+              onClick={(e) => {
+                if (isStaticMode()) {
+                  e.preventDefault();
+                  void downloadStaticExport("autosave");
+                }
+              }}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] px-2.5 py-1.5 font-medium text-[var(--text-primary)]"
             >
               <Download className="w-3.5 h-3.5" />

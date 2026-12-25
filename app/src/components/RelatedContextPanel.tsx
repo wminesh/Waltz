@@ -1,3 +1,4 @@
+import { entityHref } from "@/lib/static-mode";
 import React from "react";
 import Link from "next/link";
 import type { EntityType, RelatedContextItem } from "@/lib/types";
@@ -37,7 +38,7 @@ export function RelatedContextPanel({
             >
               <div className="flex items-center justify-between gap-2 mb-1.5">
                 <Link
-                  href={`/entity/${item.id}`}
+                  href={entityHref(item.id)}
                   className="flex items-center gap-2 min-w-0 flex-1"
                 >
                   <EntityTypeBadge type={item.type as EntityType} />
@@ -57,7 +58,7 @@ export function RelatedContextPanel({
                       Link
                     </button>
                   )}
-                  <Link href={`/entity/${item.id}`}>
+                  <Link href={entityHref(item.id)}>
                     <ArrowUpRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                   </Link>
                 </div>

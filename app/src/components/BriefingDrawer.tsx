@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -177,7 +178,7 @@ export function BriefingDrawer({
                     {activeBriefing.projects.map((p) => (
                       <Link
                         key={p.id}
-                        href={`/entity/${p.id}`}
+                        href={entityHref(p.id)}
                         onClick={onClose}
                         className="flex items-center justify-between gap-2 rounded-lg border bg-[var(--bg-card)] px-3 py-2 hover:border-indigo-500/40"
                       >
@@ -212,7 +213,7 @@ export function BriefingDrawer({
                     {activeBriefing.decisions.map((d) => (
                       <Link
                         key={d.id}
-                        href={`/entity/${d.id}`}
+                        href={entityHref(d.id)}
                         onClick={onClose}
                         className="flex items-center justify-between gap-2 rounded-lg border bg-[var(--bg-card)] px-3 py-2 hover:border-indigo-500/40"
                       >
@@ -267,7 +268,7 @@ export function BriefingDrawer({
                     {activeBriefing.recentMeetings.map((m) => (
                       <Link
                         key={m.id}
-                        href={`/entity/${m.id}`}
+                        href={entityHref(m.id)}
                         onClick={onClose}
                         className="flex items-center justify-between gap-2 rounded-lg border bg-[var(--bg-card)] px-3 py-2 hover:border-indigo-500/40"
                       >

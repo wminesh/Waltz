@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React from "react";
 import Link from "next/link";
@@ -51,7 +52,7 @@ export function StakeholderDetailView({
   onToggleTask,
   onEditTask,
 }: StakeholderDetailViewProps) {
-  const teamsUrl = buildTeamsChatUrl(resolveStakeholderTeamsInput(entity));
+  const teamsTarget = resolveStakeholderTeamsInput(entity);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -111,7 +112,7 @@ export function StakeholderDetailView({
                         <div className="flex items-center gap-2 flex-wrap mt-1 text-[11px] text-[var(--text-muted)]">
                           {t.project_title && t.project_id && (
                             <Link
-                              href={`/entity/${t.project_id}`}
+                              href={entityHref(t.project_id)}
                               className="rounded border bg-[var(--bg-inset)] text-[var(--text-secondary)] px-1.5 py-0.5 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                             >
                               {t.project_title}
@@ -119,7 +120,7 @@ export function StakeholderDetailView({
                           )}
                           {t.source_entity_id && t.source_entity_title && (
                             <Link
-                              href={`/entity/${t.source_entity_id}`}
+                              href={entityHref(t.source_entity_id)}
                               className="hover:text-[var(--accent-text)]"
                             >
                               From: {t.source_entity_title}
@@ -134,6 +135,25 @@ export function StakeholderDetailView({
                     <span className="rounded bg-black/5 dark:bg-white/10 px-1.5 py-0.5 capitalize">
                       {t.priority}
                     </span>
+                    {!t.done && teamsTarget && (() => {
+                      const duePart = t.due_date ? ` (due ${t.due_date})` : "";
+                      const taskTeamsUrl = buildTeamsChatUrl(
+                        teamsTarget,
+                        `Quick reminder on task: "${cleanTaskTitle(t.title)}"${duePart}`
+                      );
+                      return taskTeamsUrl ? (
+                        <a
+                          href={taskTeamsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`Send Teams reminder to ${entity.title}`}
+                          className="inline-flex items-center gap-1 rounded bg-indigo-500/10 hover:bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-300"
+                        >
+                          <MessageSquare className="w-3 h-3" />
+                          Teams
+                        </a>
+                      ) : null;
+                    })()}
                     <button
                       type="button"
                       onClick={() => onEditTask(t)}
@@ -198,7 +218,7 @@ export function StakeholderDetailView({
           <h3 className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
             Stakeholder Context
           </h3>
-          {(entity.meta.role || entity.meta.team || teamsUrl) && (
+          {(entity.meta.role || entity.meta.team) && (
             <div className="space-y-1 text-xs text-[var(--text-secondary)] pb-2 border-b">
               {entity.meta.role && (
                 <div>
@@ -210,19 +230,6 @@ export function StakeholderDetailView({
                 <div>
                   <span className="text-[var(--text-muted)]">Team: </span>
                   {entity.meta.team}
-                </div>
-              )}
-              {teamsUrl && (
-                <div className="pt-1">
-                  <a
-                    href={teamsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-500/10 hover:bg-indigo-500/20 px-2.5 py-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-300"
-                  >
-                    <MessageSquare className="w-3 h-3" />
-                    Message on Teams
-                  </a>
                 </div>
               )}
             </div>

@@ -18,6 +18,10 @@ import {
   setAutosaveEnabled,
   type BrowserAutosaveCounts,
 } from "@/lib/autosave-client";
+import { installStaticFetch } from "@/lib/static-api";
+import { isStaticMode } from "@/lib/static-mode";
+
+installStaticFetch();
 
 const AUTOSAVE_INTERVAL_MS = 30_000;
 const AUTOSAVE_DEBOUNCE_MS = 2_000;
@@ -406,6 +410,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, AUTOSAVE_INTERVAL_MS);
 
     const flushBeacon = () => {
+      if (isStaticMode()) return;
       if (
         lastSavedTickRef.current < refreshTickRef.current &&
         typeof navigator !== "undefined" &&

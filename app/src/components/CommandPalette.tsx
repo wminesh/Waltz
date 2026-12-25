@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useModals, useWorkspace } from "./ThemeProvider";
+import { downloadStaticExport } from "@/lib/static-api";
+import { entityHref, isStaticMode } from "@/lib/static-mode";
 import { EntityTypeBadge } from "./EntityBadge";
 import { cleanTaskTitle } from "@/lib/parser";
 import type { EntityType, SearchResult, TaskItem } from "@/lib/types";
@@ -120,12 +122,12 @@ export function CommandPalette() {
     (entry: NavItem) => {
       setCmdOpen(false);
       if (entry.kind === "entity") {
-        router.push(`/entity/${entry.item.id}`);
+        router.push(entityHref(entry.item.id));
         return;
       }
       const targetId = entry.item.source_entity_id || entry.item.project_id;
       if (targetId) {
-        router.push(`/entity/${targetId}`);
+        router.push(entityHref(targetId));
       } else {
         router.push("/tasks");
       }
@@ -185,7 +187,7 @@ export function CommandPalette() {
       const { entity } = await res.json();
       triggerRefresh();
       setCmdOpen(false);
-      router.push(`/entity/${entity.id}`);
+      router.push(entityHref(entity.id));
     }
   };
 
@@ -318,7 +320,13 @@ export function CommandPalette() {
                 <a
                   href="/api/export/json"
                   download
-                  onClick={() => setCmdOpen(false)}
+                  onClick={(e) => {
+                    if (isStaticMode()) {
+                      e.preventDefault();
+                      void downloadStaticExport("json");
+                    }
+                    setCmdOpen(false);
+                  }}
                   className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)] text-left"
                 >
                   <FileJson className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
@@ -338,7 +346,13 @@ export function CommandPalette() {
                 <a
                   href="/api/export"
                   download
-                  onClick={() => setCmdOpen(false)}
+                  onClick={(e) => {
+                    if (isStaticMode()) {
+                      e.preventDefault();
+                      void downloadStaticExport("zip");
+                    }
+                    setCmdOpen(false);
+                  }}
                   className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)] text-left"
                 >
                   <Download className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />

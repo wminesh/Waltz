@@ -1,4 +1,5 @@
 "use client";
+import { entityHref } from "@/lib/static-mode";
 
 import React, { useState } from "react";
 import Link from "next/link";
@@ -226,7 +227,7 @@ export function MeetingRisksAndMore({
                         )}
                         {pDec ? (
                           <Link
-                            href={`/entity/${pDec.id}`}
+                            href={entityHref(pDec.id)}
                             className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400"
                           >
                             Decision →
@@ -412,7 +413,7 @@ export function MeetingRisksAndMore({
                           <div className="font-medium">{o.option}</div>
                           {pDec ? (
                             <Link
-                              href={`/entity/${pDec.id}`}
+                              href={entityHref(pDec.id)}
                               className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400 shrink-0"
                             >
                               Decision created →
