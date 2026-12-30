@@ -131,6 +131,11 @@ describe("Project Updates & Movements", () => {
         type: "stakeholder",
         title: "Elena Vance",
       });
+      const relatedDecision = createEntity({
+        type: "decision",
+        title: "Telemetry Rollout Plan",
+        status: "accepted",
+      });
       const project = createEntity({
         type: "project",
         title: "Apollo Migration",
@@ -152,7 +157,7 @@ describe("Project Updates & Movements", () => {
               date: "2026-12-30",
               created_at: "2026-12-30T10:10:00.000Z",
               tag: "milestone",
-              body: "Aligned cutover plan with [[Elena Vance]] for telemetry rollout.",
+              body: "Aligned cutover plan with [[Elena Vance]] for [[Telemetry Rollout Plan]].",
             },
             ...(moved?.meta.updates || []),
           ],
@@ -163,13 +168,20 @@ describe("Project Updates & Movements", () => {
       assert.equal(fetched?.meta.updates?.length, 2);
       assert.equal(withNote?.meta.updates?.[0].tag, "milestone");
 
-      const backlinks = getBacklinks(stakeholder.id);
+      const decisionBacklinks = getBacklinks(relatedDecision.id);
       assert.ok(
-        backlinks.some((b) => b.source_id === project.id),
-        "Expected [[Elena Vance]] in project update to create a backlink"
+        decisionBacklinks.some((b) => b.source_id === project.id),
+        "Expected [[Telemetry Rollout Plan]] in project update to create a backlink"
       );
 
-      const searchResults = searchEntities("telemetry");
+      const stakeholderBacklinks = getBacklinks(stakeholder.id);
+      assert.equal(
+        stakeholderBacklinks.some((b) => b.source_id === project.id),
+        false,
+        "Expected [[Elena Vance]] in project update body not to link stakeholder"
+      );
+
+      const searchResults = searchEntities("cutover");
       assert.ok(
         searchResults.some((r) => r.id === project.id),
         "Expected update body text to be indexed in FTS search"

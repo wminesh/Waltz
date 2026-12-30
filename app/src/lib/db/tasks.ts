@@ -14,13 +14,28 @@ import { reindexEntity } from "./indexing";
 export const TASK_ARCHIVE_DAYS = 5;
 
 const TASK_SELECT = `
-  SELECT t.*,
+  SELECT t.id,
+         t.title,
+         t.done,
+         t.source_entity_id,
+         t.source_line_index,
+         CASE
+           WHEN t.project_id IS NOT NULL AND proj.id IS NULL THEN NULL
+           ELSE t.project_id
+         END as project_id,
+         t.assignee,
+         t.due_date,
+         t.priority,
+         t.is_sample,
+         t.archived_at,
+         t.created_at,
+         t.updated_at,
          src.title as source_entity_title,
          src.type as source_entity_type,
          proj.title as project_title
   FROM tasks t
   LEFT JOIN entities src ON src.id = t.source_entity_id
-  LEFT JOIN entities proj ON proj.id = t.project_id
+  LEFT JOIN entities proj ON proj.id = t.project_id AND proj.deleted_at IS NULL
 `;
 
 export function archiveOldDoneTasks(

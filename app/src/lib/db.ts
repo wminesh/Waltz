@@ -13,6 +13,7 @@ export {
   deleteEntity,
   getAllTags,
   getBacklinks,
+  getDeleteImpact,
   getEntity,
   getOutgoingLinks,
   getWorkspaceCounts,

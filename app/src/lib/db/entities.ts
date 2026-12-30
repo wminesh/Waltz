@@ -288,12 +288,196 @@ function cascadeStakeholderRename(
   }
 }
 
+export interface DeleteImpact {
+  slices: number;
+  meetings: number;
+  decisions: number;
+  tasks: number;
+  total: number;
+}
+
+function collectChildEntities(
+  db: ReturnType<typeof getDb>,
+  entity: Entity
+): { slices: string[]; meetings: string[]; decisions: string[] } {
+  const slices: string[] = [];
+  const meetings: string[] = [];
+  const decisions: string[] = [];
+
+  if (entity.type !== "project" && entity.type !== "meeting") {
+    return { slices, meetings, decisions };
+  }
+
+  const rows = db
+    .prepare(
+      "SELECT id, type, meta FROM entities WHERE id != ? AND deleted_at IS NULL"
+    )
+    .all(entity.id) as Array<{ id: string; type: string; meta: string }>;
+
+  for (const r of rows) {
+    try {
+      const m = JSON.parse(r.meta || "{}") as Record<string, unknown>;
+      if (entity.type === "project") {
+        if (r.type === "project" && m.parentProjectId === entity.id) {
+          slices.push(r.id);
+        } else if (r.type === "meeting" && m.projectId === entity.id) {
+          meetings.push(r.id);
+        } else if (r.type === "decision" && m.projectId === entity.id) {
+          decisions.push(r.id);
+        }
+      } else if (entity.type === "meeting") {
+        if (r.type === "decision" && m.meetingId === entity.id) {
+          decisions.push(r.id);
+        }
+      }
+    } catch {
+      // Ignore malformed meta JSON
+    }
+  }
+
+  return { slices, meetings, decisions };
+}
+
+export function getDeleteImpact(id: string): DeleteImpact {
+  const db = getDb();
+  const entity = getEntity(id);
+  if (!entity || (entity.type !== "project" && entity.type !== "meeting")) {
+    return { slices: 0, meetings: 0, decisions: 0, tasks: 0, total: 0 };
+  }
+
+  const { slices, meetings, decisions } = collectChildEntities(db, entity);
+  let taskCount = 0;
+
+  if (entity.type === "project") {
+    const row = db
+      .prepare(
+        "SELECT COUNT(*) as cnt FROM tasks WHERE project_id = ? OR source_entity_id = ?"
+      )
+      .get(id, id) as { cnt: number };
+    taskCount = row?.cnt || 0;
+  } else {
+    const row = db
+      .prepare("SELECT COUNT(*) as cnt FROM tasks WHERE source_entity_id = ?")
+      .get(id) as { cnt: number };
+    taskCount = row?.cnt || 0;
+  }
+
+  const total = slices.length + meetings.length + decisions.length + taskCount;
+  return {
+    slices: slices.length,
+    meetings: meetings.length,
+    decisions: decisions.length,
+    tasks: taskCount,
+    total,
+  };
+}
+
+function softDeleteSingleEntity(
+  db: ReturnType<typeof getDb>,
+  targetId: string,
+  now: string
+): boolean {
+  const res = db
+    .prepare(
+      "UPDATE entities SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL"
+    )
+    .run(now, now, targetId);
+  if (res.changes > 0) {
+    db.prepare("DELETE FROM entities_fts WHERE entity_id = ?").run(targetId);
+    db.prepare("DELETE FROM links WHERE source_id = ? OR target_id = ?").run(
+      targetId,
+      targetId
+    );
+  }
+  return res.changes > 0;
+}
+
+function permanentDeleteSingleEntity(
+  db: ReturnType<typeof getDb>,
+  targetId: string
+): boolean {
+  db.prepare("DELETE FROM entities_fts WHERE entity_id = ?").run(targetId);
+  db.prepare("DELETE FROM links WHERE source_id = ? OR target_id = ?").run(
+    targetId,
+    targetId
+  );
+  db.prepare("UPDATE tasks SET project_id = NULL WHERE project_id = ?").run(
+    targetId
+  );
+  const res = db.prepare("DELETE FROM entities WHERE id = ?").run(targetId);
+  return res.changes > 0;
+}
+
+function unlinkChildEntities(
+  db: ReturnType<typeof getDb>,
+  entity: Entity,
+  now: string
+) {
+  if (entity.type === "project") {
+    db.prepare(
+      "UPDATE tasks SET project_id = NULL, updated_at = ? WHERE project_id = ?"
+    ).run(now, entity.id);
+    db.prepare(
+      "UPDATE tasks SET source_entity_id = NULL, source_line_index = NULL, updated_at = ? WHERE source_entity_id = ?"
+    ).run(now, entity.id);
+  } else if (entity.type === "meeting") {
+    db.prepare(
+      "UPDATE tasks SET source_entity_id = NULL, source_line_index = NULL, updated_at = ? WHERE source_entity_id = ?"
+    ).run(now, entity.id);
+  }
+
+  const rows = db
+    .prepare(
+      "SELECT id, type, meta FROM entities WHERE id != ? AND deleted_at IS NULL"
+    )
+    .all(entity.id) as Array<{ id: string; type: string; meta: string }>;
+
+  const updateMeta = db.prepare(
+    "UPDATE entities SET meta = ?, updated_at = ? WHERE id = ?"
+  );
+
+  for (const r of rows) {
+    try {
+      const m = JSON.parse(r.meta || "{}") as Record<string, unknown>;
+      let changed = false;
+      if (entity.type === "project") {
+        if (m.parentProjectId === entity.id) {
+          delete m.parentProjectId;
+          changed = true;
+        }
+        if (m.projectId === entity.id) {
+          delete m.projectId;
+          changed = true;
+        }
+      } else if (entity.type === "meeting") {
+        if (m.meetingId === entity.id) {
+          delete m.meetingId;
+          changed = true;
+        }
+      }
+      if (changed) {
+        updateMeta.run(JSON.stringify(m), now, r.id);
+        reindexEntity(db, r.id);
+      }
+    } catch {
+      // Ignore malformed meta JSON
+    }
+  }
+}
+
 export function deleteEntity(
   id: string,
-  options?: { permanent?: boolean; requireTrashed?: boolean }
+  options?: {
+    permanent?: boolean;
+    requireTrashed?: boolean;
+    childAction?: "unlink" | "cascade";
+  }
 ): boolean {
   const db = getDb();
   const run = db.transaction(() => {
+    const now = new Date().toISOString();
+    const existing = getEntity(id);
+
     if (options?.permanent) {
       if (options.requireTrashed) {
         const trashed = db
@@ -303,24 +487,61 @@ export function deleteEntity(
           .get(id);
         if (!trashed) return false;
       }
-      db.prepare("DELETE FROM entities_fts WHERE entity_id = ?").run(id);
-      db.prepare("UPDATE tasks SET project_id = NULL WHERE project_id = ?").run(
-        id
-      );
-      const res = db.prepare("DELETE FROM entities WHERE id = ?").run(id);
-      return res.changes > 0;
+      if (existing && options.childAction === "unlink") {
+        unlinkChildEntities(db, existing, now);
+      } else if (existing && options.childAction === "cascade") {
+        const children = collectChildEntities(db, existing);
+        const childIds = [
+          ...children.slices,
+          ...children.meetings,
+          ...children.decisions,
+        ];
+        if (existing.type === "project") {
+          db.prepare(
+            "DELETE FROM tasks WHERE project_id = ? OR source_entity_id = ?"
+          ).run(id, id);
+          for (const mtgId of children.meetings) {
+            db.prepare("DELETE FROM tasks WHERE source_entity_id = ?").run(
+              mtgId
+            );
+          }
+        } else if (existing.type === "meeting") {
+          db.prepare("DELETE FROM tasks WHERE source_entity_id = ?").run(id);
+        }
+        for (const cid of childIds) {
+          permanentDeleteSingleEntity(db, cid);
+        }
+      }
+      return permanentDeleteSingleEntity(db, id);
     }
 
-    const now = new Date().toISOString();
-    const res = db
-      .prepare(
-        "UPDATE entities SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL"
-      )
-      .run(now, now, id);
-    if (res.changes > 0) {
-      db.prepare("DELETE FROM entities_fts WHERE entity_id = ?").run(id);
+    if (!existing) return false;
+
+    if (options?.childAction === "unlink") {
+      unlinkChildEntities(db, existing, now);
+    } else if (options?.childAction === "cascade") {
+      const children = collectChildEntities(db, existing);
+      const childIds = [
+        ...children.slices,
+        ...children.meetings,
+        ...children.decisions,
+      ];
+      if (existing.type === "project") {
+        db.prepare(
+          "DELETE FROM tasks WHERE project_id = ? OR source_entity_id = ?"
+        ).run(id, id);
+        for (const mtgId of children.meetings) {
+          db.prepare("DELETE FROM tasks WHERE source_entity_id = ?").run(mtgId);
+        }
+      } else if (existing.type === "meeting") {
+        db.prepare("DELETE FROM tasks WHERE source_entity_id = ?").run(id);
+      }
+      for (const cid of childIds) {
+        softDeleteSingleEntity(db, cid, now);
+      }
     }
-    return res.changes > 0;
+
+    return softDeleteSingleEntity(db, id, now);
   });
 
   return run();

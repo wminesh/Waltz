@@ -231,8 +231,8 @@ describe("Waltz SQLite Data Layer", () => {
     const meeting = createEntity({
       type: "meeting",
       title: "Weekly Sync",
-      body: "Met with [[Jordan Lee]] about [[Briefing Project]]\n- [ ] Follow up with Jordan",
-      meta: { date: "2026-12-20" },
+      body: "Discussed [[Briefing Project]]\n- [ ] Follow up with Jordan",
+      meta: { date: "2026-12-20", attendees: ["Jordan Lee"] },
     });
 
     const briefing = getEntityBriefing(person.id);
@@ -241,6 +241,56 @@ describe("Waltz SQLite Data Layer", () => {
     assert.ok(briefing.recentMeetings.some((m) => m.id === meeting.id));
     assert.ok(briefing.openTasks.some((t) => t.title.includes("Follow up")));
     assert.ok(briefing.markdown.includes("# Briefing: Jordan Lee"));
+  });
+
+  it("only links stakeholders from explicit metadata, not [[wiki-links]] in meeting or project notes", () => {
+    const attendee = createEntity({
+      type: "stakeholder",
+      title: "Priya Nair",
+    });
+    const mentionedOnly = createEntity({
+      type: "stakeholder",
+      title: "Sam Rivera",
+    });
+    const refProject = createEntity({
+      type: "project",
+      title: "Alpha Launch",
+      status: "in_progress",
+      horizon: "now",
+      meta: { owner: "Priya Nair" },
+      body: "Additional notes mentioning [[Sam Rivera]].",
+    });
+    const meeting = createEntity({
+      type: "meeting",
+      title: "Launch Sync",
+      body: "Discussed [[Alpha Launch]] and mentioned [[Sam Rivera]] in additional notes.",
+      meta: {
+        date: "2026-12-30",
+        attendees: ["Priya Nair"],
+      },
+    });
+
+    const attendeeBacklinks = getBacklinks(attendee.id);
+    assert.ok(attendeeBacklinks.some((b) => b.source_id === meeting.id));
+    assert.ok(attendeeBacklinks.some((b) => b.source_id === refProject.id));
+
+    const mentionedBacklinks = getBacklinks(mentionedOnly.id);
+    assert.equal(
+      mentionedBacklinks.some((b) => b.source_id === meeting.id),
+      false,
+      "Meeting body [[Sam Rivera]] should not link stakeholder"
+    );
+    assert.equal(
+      mentionedBacklinks.some((b) => b.source_id === refProject.id),
+      false,
+      "Project body [[Sam Rivera]] should not link stakeholder"
+    );
+
+    const projectBacklinks = getBacklinks(refProject.id);
+    assert.ok(
+      projectBacklinks.some((b) => b.source_id === meeting.id),
+      "Non-stakeholder [[Alpha Launch]] wiki-link should still be indexed"
+    );
   });
 
   it("cleans markdown formatting and imported metadata from task titles", () => {

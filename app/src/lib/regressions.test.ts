@@ -18,6 +18,7 @@ import {
   exportAllMarkdown,
   getBacklinks,
   getDb,
+  getDeleteImpact,
   getEntity,
   getTaskById,
   getWorkspaceCounts,
@@ -559,5 +560,82 @@ describe("Audit Regression Tests (P0 & P1 Bug Fixes)", () => {
 
     const updatedDec = getEntity(dec.id)!;
     assert.deepEqual(updatedDec.meta.stakeholders, ["Alex New"]);
+  });
+
+  it("treats tasks tagged to soft-deleted projects as unlinked and supports unlink vs cascade delete", () => {
+    const proj = createEntity({
+      type: "project",
+      title: "Delete Test Project",
+      status: "in_progress",
+      horizon: "now",
+    });
+    const slice = createEntity({
+      type: "project",
+      title: "Delete Test Slice",
+      status: "planned",
+      horizon: "now",
+      meta: { parentProjectId: proj.id },
+    });
+    const mtg = createEntity({
+      type: "meeting",
+      title: "Delete Test Meeting",
+      meta: { date: "2026-12-30", projectId: proj.id },
+    });
+    const dec = createEntity({
+      type: "decision",
+      title: "Delete Test Decision",
+      status: "accepted",
+      meta: { projectId: proj.id, meetingId: mtg.id },
+    });
+    const task = createTask({
+      title: "Task on deleted project",
+      project_id: proj.id,
+      source_entity_id: mtg.id,
+    });
+
+    const impact = getDeleteImpact(proj.id);
+    assert.deepEqual(impact, {
+      slices: 1,
+      meetings: 1,
+      decisions: 1,
+      tasks: 1,
+      total: 4,
+    });
+
+    // Legacy soft-delete without childAction still hides project_id in TASK_SELECT
+    deleteEntity(proj.id);
+    const taskAfterSoftDelete = getTaskById(task.id)!;
+    assert.equal(taskAfterSoftDelete.project_id, null);
+    assert.equal(taskAfterSoftDelete.project_title, null);
+
+    // Unlink mode on meeting keeps decision and task active without meeting link
+    deleteEntity(mtg.id, { childAction: "unlink" });
+    assert.equal(getEntity(mtg.id), null);
+    assert.equal(getEntity(dec.id)?.meta.meetingId, undefined);
+    assert.equal(getTaskById(task.id)?.source_entity_id, null);
+
+    // Cascade mode on a fresh project trashes children and deletes linked tasks
+    const proj2 = createEntity({
+      type: "project",
+      title: "Cascade Delete Project",
+      status: "in_progress",
+      horizon: "now",
+    });
+    const dec2 = createEntity({
+      type: "decision",
+      title: "Cascade Delete Decision",
+      status: "proposed",
+      meta: { projectId: proj2.id },
+    });
+    const task2 = createTask({
+      title: "Cascade Delete Task",
+      project_id: proj2.id,
+    });
+
+    deleteEntity(proj2.id, { childAction: "cascade" });
+    assert.equal(getEntity(proj2.id), null);
+    assert.equal(getEntity(dec2.id), null);
+    assert.equal(getTaskById(task2.id), null);
+    assert.equal(getEntity(slice.id)?.title, "Delete Test Slice");
   });
 });

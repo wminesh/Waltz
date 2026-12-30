@@ -12,6 +12,7 @@ import { BacklinksPanel } from "@/components/BacklinksPanel";
 import { RelatedContextPanel } from "@/components/RelatedContextPanel";
 import { BriefingDrawer } from "@/components/BriefingDrawer";
 import { EditTaskModal } from "@/components/EditTaskModal";
+import { ModalShell } from "@/components/ModalShell";
 import { MeetingDetailView } from "@/components/MeetingDetailView";
 import { StakeholderEmailModal } from "@/components/StakeholderEmailModal";
 import { EntityMetadataBar } from "@/components/entity/EntityMetadataBar";
@@ -78,6 +79,14 @@ export function EntityDetailPageClient({ entityId }: { entityId: string }) {
   const [briefingOpen, setBriefingOpen] = useState(false);
   const [stakeholderEmailOpen, setStakeholderEmailOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
+  const [deleteConfirmImpact, setDeleteConfirmImpact] = useState<{
+    slices: number;
+    meetings: number;
+    decisions: number;
+    tasks: number;
+    total: number;
+  } | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [copiedMode, setCopiedMode] = useState<ContextExportMode | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -283,55 +292,81 @@ export function EntityDetailPageClient({ entityId }: { entityId: string }) {
     await handleSave({ meta: metaPatch }, { keepEditing: editing });
   };
 
+  const executeDelete = async (childAction?: "unlink" | "cascade") => {
+    if (!entity) return;
+    setDeleting(true);
+    try {
+      const deletedId = entity.id;
+      const deletedTitle = entity.title;
+      const deletedType = entity.type;
+      const qs = childAction ? `?childAction=${childAction}` : "";
+      const res = await fetch(`/api/entities/${deletedId}${qs}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setDeleteConfirmImpact(null);
+        triggerRefresh();
+        showUndoToast(`Moved "${deletedTitle}" to Trash`, async () => {
+          await fetch("/api/trash", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: deletedId, action: "restore" }),
+          });
+          triggerRefresh();
+          router.push(entityHref(deletedId));
+        });
+
+        const fallbackByType: Record<Entity["type"], string> = {
+          project: "/projects",
+          meeting: "/meetings",
+          decision: "/decisions",
+          stakeholder: "/stakeholders",
+          capture: "/",
+          note: "/",
+        };
+        const isExternalReferrer =
+          typeof document !== "undefined" &&
+          document.referrer !== "" &&
+          (() => {
+            try {
+              return new URL(document.referrer).origin !== window.location.origin;
+            } catch {
+              return true;
+            }
+          })();
+
+        if (
+          typeof window !== "undefined" &&
+          window.history.length > 1 &&
+          !isExternalReferrer
+        ) {
+          router.back();
+        } else {
+          router.push(fallbackByType[deletedType] || "/");
+        }
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const handleDelete = async () => {
     if (!entity) return;
-    const deletedId = entity.id;
-    const deletedTitle = entity.title;
-    const deletedType = entity.type;
-    const res = await fetch(`/api/entities/${deletedId}`, {
-      method: "DELETE",
-    });
-    if (res.ok) {
-      triggerRefresh();
-      showUndoToast(`Moved "${deletedTitle}" to Trash`, async () => {
-        await fetch("/api/trash", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: deletedId, action: "restore" }),
-        });
-        triggerRefresh();
-        router.push(entityHref(deletedId));
-      });
-
-      const fallbackByType: Record<Entity["type"], string> = {
-        project: "/projects",
-        meeting: "/meetings",
-        decision: "/decisions",
-        stakeholder: "/stakeholders",
-        capture: "/",
-        note: "/",
-      };
-      const isExternalReferrer =
-        typeof document !== "undefined" &&
-        document.referrer !== "" &&
-        (() => {
-          try {
-            return new URL(document.referrer).origin !== window.location.origin;
-          } catch {
-            return true;
+    if (entity.type === "project" || entity.type === "meeting") {
+      try {
+        const res = await fetch(`/api/entities/${entity.id}?impact=1`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.impact?.total > 0) {
+            setDeleteConfirmImpact(data.impact);
+            return;
           }
-        })();
-
-      if (
-        typeof window !== "undefined" &&
-        window.history.length > 1 &&
-        !isExternalReferrer
-      ) {
-        router.back();
-      } else {
-        router.push(fallbackByType[deletedType] || "/");
+        }
+      } catch {
+        // Fall back to direct delete if impact check fails
       }
     }
+    await executeDelete();
   };
 
   const handleToggleCheckbox = async (lineIdx: number, nextDone: boolean) => {
@@ -831,6 +866,85 @@ export function EntityDetailPageClient({ entityId }: { entityId: string }) {
           onClose={() => setEditingTask(null)}
           onSaved={triggerRefresh}
         />
+      )}
+      {deleteConfirmImpact && (
+        <ModalShell
+          title={`Delete ${entity.type === "project" ? "Project" : "Meeting"}`}
+          onClose={() => {
+            if (!deleting) setDeleteConfirmImpact(null);
+          }}
+          maxWidthClass="max-w-md"
+        >
+          <div className="p-4 space-y-4 text-xs">
+            <p className="text-[var(--text-secondary)] leading-relaxed">
+              <span className="font-semibold text-[var(--text-primary)]">
+                {entity.title}
+              </span>{" "}
+              has linked items:
+            </p>
+            <ul className="rounded-lg border bg-[var(--bg-inset)] px-3 py-2 space-y-1 text-[var(--text-secondary)]">
+              {deleteConfirmImpact.slices > 0 && (
+                <li>
+                  • {deleteConfirmImpact.slices}{" "}
+                  {deleteConfirmImpact.slices === 1
+                    ? "thin slice"
+                    : "thin slices"}
+                </li>
+              )}
+              {deleteConfirmImpact.meetings > 0 && (
+                <li>
+                  • {deleteConfirmImpact.meetings}{" "}
+                  {deleteConfirmImpact.meetings === 1 ? "meeting" : "meetings"}
+                </li>
+              )}
+              {deleteConfirmImpact.decisions > 0 && (
+                <li>
+                  • {deleteConfirmImpact.decisions}{" "}
+                  {deleteConfirmImpact.decisions === 1
+                    ? "decision"
+                    : "decisions"}
+                </li>
+              )}
+              {deleteConfirmImpact.tasks > 0 && (
+                <li>
+                  • {deleteConfirmImpact.tasks}{" "}
+                  {deleteConfirmImpact.tasks === 1 ? "task" : "tasks"}
+                </li>
+              )}
+            </ul>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              You can keep those child items active and unlink them, or cascade
+              delete all of them (child entities move to Trash; linked tasks are
+              deleted).
+            </p>
+            <div className="flex items-center justify-end gap-2 flex-wrap pt-1">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteConfirmImpact(null)}
+                className="rounded-md border px-3 py-1.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void executeDelete("unlink")}
+                className="rounded-md border bg-[var(--bg-card)] px-3 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              >
+                Delete &amp; Unlink
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void executeDelete("cascade")}
+                className="rounded-md bg-rose-600 hover:bg-rose-700 px-3 py-1.5 font-medium text-white disabled:opacity-50"
+              >
+                {deleting ? "Deleting..." : "Delete All"}
+              </button>
+            </div>
+          </div>
+        </ModalShell>
       )}
     </div>
   );

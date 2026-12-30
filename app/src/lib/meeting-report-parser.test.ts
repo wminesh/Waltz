@@ -264,4 +264,60 @@ Decisions
     assert.equal(parsed.decisions.length, 2);
     assert.equal(parsed.decisions[0].id, "D-001");
   });
+
+  it("does not promote action-item-only owners into meeting stakeholders or decision stakeholders", () => {
+    const md = `
+## 1. Meeting Information
+| Details | Value |
+| --- | --- |
+| Topic | Scope Check |
+| Date | 2026-12-30 |
+| Participants | Alice Kim |
+
+## 2. Action Item Summary
+| ID | Action Item | Owner | Due Date | Status | Blocker | Linked Decision(s) |
+| --- | --- | --- | --- | --- | --- | --- |
+| A-001 | Send follow-up deck | Charlie Brown | 2026-12-31 | Open | None | D-001 |
+
+## 4. Decisions Made
+| ID | Decision / Summary | Dependencies / Risks | Status |
+| --- | --- | --- | --- |
+| D-001 | Ship v1 without legacy export | None | Agreed |
+`;
+
+    const preview = buildImportPreview(md);
+    assert.deepEqual(
+      preview.stakeholders.map((s) => s.name),
+      ["Alice Kim"],
+      "Action-item-only owner Charlie Brown should not appear in preview.stakeholders"
+    );
+
+    const res = commitMeetingImport({
+      text: md,
+      newProjectTitle: "Scope Project",
+      createStakeholders: ["Alice Kim"],
+    });
+
+    const stakeholders = listEntities({ type: "stakeholder" });
+    assert.ok(stakeholders.some((s) => s.title === "Alice Kim"));
+    assert.equal(
+      stakeholders.some((s) => s.title === "Charlie Brown"),
+      false,
+      "Charlie Brown should not be created as a stakeholder"
+    );
+
+    const meeting = getEntity(res.meetingId)!;
+    assert.deepEqual(meeting.meta.attendees, ["Alice Kim"]);
+    assert.ok(
+      !meeting.body.includes("[[Charlie Brown]]"),
+      "Action item owner in meeting body should not be wrapped in [[...]]"
+    );
+    assert.ok(meeting.body.includes("— *Owner:* Charlie Brown"));
+
+    const decisions = listEntities({ type: "decision" }).filter(
+      (d) => d.meta.meetingId === res.meetingId
+    );
+    assert.equal(decisions.length, 1);
+    assert.equal(decisions[0].meta.stakeholders, undefined);
+  });
 });

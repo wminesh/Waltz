@@ -62,7 +62,10 @@ export function cleanTaskTitle(raw: string): string {
   let text = raw.trim();
 
   // Remove imported meeting owner/meta suffixes already represented by task columns
-  text = text.replace(/\s+[—-]\s+\*Owner:\*\s+\[\[[^[\]]+\]\]/gi, "");
+  text = text.replace(
+    /\s+[—-]\s+\*Owner:\*\s+(?:\[\[[^[\]]+\]\]|[^*(]+?)(?=\s+\*\(|$)/gi,
+    ""
+  );
   text = text.replace(/\s+\*\((?:Due|Status|Blocker|Decisions):[^)]*\)\*\s*$/i, "");
 
   // Unwrap [[Title|Alias]] -> Alias, [[Title]] -> Title

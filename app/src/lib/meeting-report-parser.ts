@@ -882,7 +882,7 @@ export function formatMeetingMarkdown(
   if (actions.length > 0) {
     const lines = actions.map((a) => {
       const check = a.done ? "x" : " ";
-      const ownerTag = a.owner ? ` — *Owner:* [[${a.owner}]]` : "";
+      const ownerTag = a.owner ? ` — *Owner:* ${a.owner}` : "";
       const metaBits: string[] = [];
       if (a.dueDate) metaBits.push(`Due: ${a.dueDate}`);
       if (a.status && !a.done) metaBits.push(`Status: ${a.status}`);

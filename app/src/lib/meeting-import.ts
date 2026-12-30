@@ -154,7 +154,7 @@ export function buildImportPreview(text: string): ImportPreview {
   const existingStakeholders = listEntities({ type: "stakeholder" });
   const existingMeetings = listEntities({ type: "meeting" });
 
-  // Collect all unique people (participants + action item owners)
+  // Collect unique stakeholder candidates strictly from meeting Participants / Attendees
   const peopleMap = new Map<string, StakeholderCandidate>();
   const addPerson = (raw: string) => {
     const { canonical, existing } = resolveStakeholderName(
@@ -176,7 +176,6 @@ export function buildImportPreview(text: string): ImportPreview {
   for (const p of report.participants) addPerson(p);
   for (const a of report.actionItems) {
     if (a.owner) {
-      addPerson(a.owner);
       const resolved = resolveStakeholderName(
         a.owner,
         existingStakeholders,
@@ -339,7 +338,6 @@ export function commitMeetingImport(
             externalId: dec.id,
             decision: dec.title.replace(/^[A-Z]+-\d+:\s*/i, ""),
             context: contextParts.join("\n"),
-            stakeholders: report.participants,
           },
         });
         decisionsUpdated++;
@@ -355,7 +353,6 @@ export function commitMeetingImport(
             externalId: dec.id,
             decision: dec.title.replace(/^[A-Z]+-\d+:\s*/i, ""),
             context: contextParts.join("\n"),
-            stakeholders: report.participants,
           },
           body: "",
         });

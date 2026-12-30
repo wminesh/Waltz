@@ -4,7 +4,7 @@ import path from "node:path";
 import { seedDatabase } from "../seed";
 import { reindexEntity } from "./indexing";
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const globalForDb = globalThis as unknown as {
   __waltzDb?: Database.Database;
@@ -173,6 +173,18 @@ function initSchema(db: Database.Database) {
   db.exec(
     "CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id)"
   );
+
+  const prevVersion = Number(db.pragma("user_version", { simple: true }) || 0);
+  if (prevVersion < 5) {
+    const staleRows = db
+      .prepare(
+        "SELECT id FROM entities WHERE deleted_at IS NULL AND type IN ('meeting', 'project', 'decision')"
+      )
+      .all() as Array<{ id: string }>;
+    for (const row of staleRows) {
+      reindexEntity(db, row.id, { skipTaskSync: true });
+    }
+  }
 
   db.pragma(`user_version = ${SCHEMA_VERSION}`);
 }

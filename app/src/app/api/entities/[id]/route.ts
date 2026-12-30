@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   deleteEntity,
   getBacklinks,
+  getDeleteImpact,
   getEntity,
   getOutgoingLinks,
   getRelatedContext,
@@ -19,11 +20,19 @@ import type { EntityMeta, EntityType, ProjectHorizon } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await context.params;
+    if (req.nextUrl.searchParams.get("impact") === "1") {
+      const entity = getEntity(id);
+      if (!entity) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      const impact = getDeleteImpact(id);
+      return NextResponse.json({ impact });
+    }
     const entity = getEntity(id);
     if (!entity) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -194,7 +203,12 @@ export async function DELETE(
   try {
     const { id } = await context.params;
     const permanent = req.nextUrl.searchParams.get("permanent") === "1";
-    const ok = deleteEntity(id, { permanent });
+    const childActionParam = req.nextUrl.searchParams.get("childAction");
+    const childAction =
+      childActionParam === "unlink" || childActionParam === "cascade"
+        ? childActionParam
+        : undefined;
+    const ok = deleteEntity(id, { permanent, childAction });
     if (!ok) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }

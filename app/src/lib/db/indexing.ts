@@ -110,10 +110,16 @@ export function reindexEntity(
   // 3. Reindex wiki-links & structured entity references
   db.prepare("DELETE FROM links WHERE source_id = ?").run(entityId);
   const allTargets = db
-    .prepare("SELECT id, title FROM entities WHERE id != ? AND deleted_at IS NULL")
-    .all(entityId) as Array<{ id: string; title: string }>;
-  const titleToTarget = new Map<string, { id: string; title: string }>();
-  const idToTarget = new Map<string, { id: string; title: string }>();
+    .prepare("SELECT id, title, type FROM entities WHERE id != ? AND deleted_at IS NULL")
+    .all(entityId) as Array<{ id: string; title: string; type: string }>;
+  const titleToTarget = new Map<
+    string,
+    { id: string; title: string; type: string }
+  >();
+  const idToTarget = new Map<
+    string,
+    { id: string; title: string; type: string }
+  >();
   for (const t of allTargets) {
     titleToTarget.set(t.title.toLowerCase(), t);
     idToTarget.set(t.id, t);
@@ -123,10 +129,18 @@ export function reindexEntity(
     "INSERT OR IGNORE INTO links (source_id, target_id, target_title, context_snippet) VALUES (?, ?, ?, ?)"
   );
 
+  const restrictStakeholderWikiLinks =
+    entity.type === "meeting" ||
+    entity.type === "project" ||
+    entity.type === "decision";
+
   const wikiLinks = extractWikiLinks(combinedText);
   for (const wl of wikiLinks) {
     const target = titleToTarget.get(wl.title.toLowerCase());
-    if (target) {
+    if (
+      target &&
+      !(restrictStakeholderWikiLinks && target.type === "stakeholder")
+    ) {
       insertLink.run(entityId, target.id, target.title, wl.snippet);
     }
   }
@@ -165,6 +179,9 @@ export function reindexEntity(
   for (const name of [
     ...(entity.meta.attendees || []),
     ...(entity.meta.stakeholders || []),
+    ...(entity.type === "project" && entity.meta.owner
+      ? [entity.meta.owner]
+      : []),
   ]) {
     const clean = name.replace(/^\[\[|\]\]$/g, "").trim();
     const target =
@@ -209,10 +226,15 @@ export function refreshIncomingLinksForEntity(
     );
   }
 
+  const targetRow = db
+    .prepare("SELECT type FROM entities WHERE id = ?")
+    .get(entityId) as { type: string } | undefined;
+  const targetType = targetRow?.type || "";
+
   // Find entities referencing [[title]] that do not yet have a link row to entityId
   const candidates = db
     .prepare(
-      `SELECT id, title, body, meta FROM entities
+      `SELECT id, type, title, body, meta FROM entities
        WHERE id != ? AND deleted_at IS NULL
          AND (LOWER(body) LIKE ? OR LOWER(meta) LIKE ?)`
     )
@@ -220,7 +242,13 @@ export function refreshIncomingLinksForEntity(
       entityId,
       `%[[${title.toLowerCase()}%`,
       `%${title.toLowerCase()}%`
-    ) as Array<{ id: string; title: string; body: string; meta: string }>;
+    ) as Array<{
+    id: string;
+    type: string;
+    title: string;
+    body: string;
+    meta: string;
+  }>;
 
   if (candidates.length === 0) return;
 
@@ -230,18 +258,31 @@ export function refreshIncomingLinksForEntity(
   const titleLower = title.toLowerCase();
 
   for (const c of candidates) {
-    const wikiLinks = extractWikiLinks(`${c.body}\n${c.meta}`);
-    const match = wikiLinks.find((wl) => wl.title.toLowerCase() === titleLower);
-    if (match) {
-      insertLink.run(c.id, entityId, title, match.snippet);
-      continue;
+    const restrictStakeholderWikiLinks =
+      targetType === "stakeholder" &&
+      (c.type === "meeting" || c.type === "project" || c.type === "decision");
+
+    if (!restrictStakeholderWikiLinks) {
+      const wikiLinks = extractWikiLinks(`${c.body}\n${c.meta}`);
+      const match = wikiLinks.find(
+        (wl) => wl.title.toLowerCase() === titleLower
+      );
+      if (match) {
+        insertLink.run(c.id, entityId, title, match.snippet);
+        continue;
+      }
     }
     try {
       const meta = JSON.parse(c.meta || "{}") as {
+        owner?: string;
         attendees?: string[];
         stakeholders?: string[];
       };
-      const names = [...(meta.attendees || []), ...(meta.stakeholders || [])];
+      const names = [
+        ...(meta.attendees || []),
+        ...(meta.stakeholders || []),
+        ...(c.type === "project" && meta.owner ? [meta.owner] : []),
+      ];
       if (
         names.some(
           (n) => n.replace(/^\[\[|\]\]$/g, "").trim().toLowerCase() === titleLower
