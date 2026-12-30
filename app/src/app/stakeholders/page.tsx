@@ -6,15 +6,20 @@ import { useRouter } from "next/navigation";
 import { useModals, useWorkspace } from "@/components/ThemeProvider";
 import { StakeholderEmailModal } from "@/components/StakeholderEmailModal";
 import { EntityMergePanel } from "@/components/EntityMergePanel";
+import { ProjectFilterSelect } from "@/components/ProjectFilterSelect";
+import { matchesProjectFilter, NO_PROJECT_FILTER } from "@/lib/project-filter";
 import { buildTeamsChatUrl, resolveStakeholderTeamsInput } from "@/lib/teams";
-import type { Entity } from "@/lib/types";
+import type { Entity, TaskItem } from "@/lib/types";
 import {
+  ArrowUpDown,
   ClipboardList,
   GitMerge,
   Mail,
   MessageSquare,
   Plus,
+  Search,
   Users,
+  X,
 } from "lucide-react";
 
 export default function StakeholdersPage() {
@@ -22,7 +27,11 @@ export default function StakeholdersPage() {
   const { openStakeholderPrep } = useModals();
   const router = useRouter();
   const [stakeholders, setStakeholders] = useState<Entity[]>([]);
+  const [allEntities, setAllEntities] = useState<Entity[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [query, setQuery] = useState("");
+  const [projectFilter, setProjectFilter] = useState("");
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
   const [creating, setCreating] = useState(false);
   const [merging, setMerging] = useState(false);
   const [mergeSuccess, setMergeSuccess] = useState("");
@@ -36,11 +45,21 @@ export default function StakeholdersPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/entities?type=stakeholder", { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((d) => {
-        if (!controller.signal.aborted && d) {
-          setStakeholders(d.entities || []);
+    Promise.all([
+      fetch("/api/entities", { signal: controller.signal }),
+      fetch("/api/tasks?includeArchived=true", { signal: controller.signal }),
+    ])
+      .then(async ([eRes, tRes]) => {
+        if (controller.signal.aborted) return;
+        if (eRes.ok) {
+          const d = await eRes.json();
+          const entities: Entity[] = d.entities || [];
+          setAllEntities(entities);
+          setStakeholders(entities.filter((e) => e.type === "stakeholder"));
+        }
+        if (tRes.ok) {
+          const d = await tRes.json();
+          setTasks(d.tasks || []);
         }
       })
       .catch(() => {});
@@ -79,15 +98,111 @@ export default function StakeholdersPage() {
     }
   };
 
-  const filtered = stakeholders.filter((s) => {
-    if (!query.trim()) return true;
-    const q = query.toLowerCase();
-    return (
-      s.title.toLowerCase().includes(q) ||
-      (s.meta.role || "").toLowerCase().includes(q) ||
-      (s.meta.team || "").toLowerCase().includes(q)
-    );
-  });
+  const projects = React.useMemo(
+    () => allEntities.filter((e) => e.type === "project"),
+    [allEntities]
+  );
+
+  const projectIdsByStakeholder = React.useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    const byLowerTitle = new Map<string, string>();
+    for (const s of stakeholders) {
+      map.set(s.id, new Set());
+      byLowerTitle.set(s.title.trim().toLowerCase(), s.id);
+    }
+
+    const add = (stakeholderId: string | undefined, projectId: string | null | undefined) => {
+      if (!stakeholderId || !projectId) return;
+      map.get(stakeholderId)?.add(projectId);
+    };
+
+    for (const t of tasks) {
+      if (!t.project_id || !t.assignee) continue;
+      add(byLowerTitle.get(t.assignee.trim().toLowerCase()), t.project_id);
+    }
+
+    for (const e of allEntities) {
+      if (e.type === "project") {
+        if (e.meta.owner) {
+          add(byLowerTitle.get(e.meta.owner.trim().toLowerCase()), e.id);
+        }
+        const bodyLower = e.body.toLowerCase();
+        for (const [lowerName, sId] of byLowerTitle) {
+          if (bodyLower.includes(`[[${lowerName}]]`)) add(sId, e.id);
+        }
+      } else if (e.type === "meeting" && e.meta.projectId) {
+        for (const att of e.meta.attendees || []) {
+          add(byLowerTitle.get(att.trim().toLowerCase()), e.meta.projectId);
+        }
+        const bodyLower = e.body.toLowerCase();
+        for (const [lowerName, sId] of byLowerTitle) {
+          if (bodyLower.includes(`[[${lowerName}]]`)) add(sId, e.meta.projectId);
+        }
+      } else if (e.type === "decision" && e.meta.projectId) {
+        for (const stk of e.meta.stakeholders || []) {
+          add(byLowerTitle.get(stk.trim().toLowerCase()), e.meta.projectId);
+        }
+        const bodyLower = e.body.toLowerCase();
+        for (const [lowerName, sId] of byLowerTitle) {
+          if (bodyLower.includes(`[[${lowerName}]]`)) add(sId, e.meta.projectId);
+        }
+      }
+    }
+
+    for (const s of stakeholders) {
+      const bodyLower = s.body.toLowerCase();
+      for (const p of projects) {
+        if (bodyLower.includes(`[[${p.title.toLowerCase()}]]`)) {
+          add(s.id, p.id);
+        }
+      }
+    }
+
+    return map;
+  }, [stakeholders, allEntities, tasks, projects]);
+
+  const filtered = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return stakeholders
+      .filter((s) => {
+        if (q) {
+          const matchesQuery =
+            s.title.toLowerCase().includes(q) ||
+            (s.meta.role || "").toLowerCase().includes(q) ||
+            (s.meta.team || "").toLowerCase().includes(q);
+          if (!matchesQuery) return false;
+        }
+        if (projectFilter) {
+          const linked = projectIdsByStakeholder.get(s.id);
+          if (projectFilter === NO_PROJECT_FILTER) {
+            return !linked || linked.size === 0;
+          }
+          if (!linked || linked.size === 0) return false;
+          let matched = false;
+          for (const pid of linked) {
+            if (matchesProjectFilter(pid, projectFilter, projects)) {
+              matched = true;
+              break;
+            }
+          }
+          if (!matched) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const cmp = a.title.localeCompare(b.title, undefined, {
+          sensitivity: "base",
+        });
+        return sortOrder === "asc" ? cmp : -cmp;
+      });
+  }, [
+    stakeholders,
+    query,
+    projectFilter,
+    projectIdsByStakeholder,
+    projects,
+    sortOrder,
+  ]);
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -231,12 +346,48 @@ export default function StakeholdersPage() {
         </form>
       )}
 
-      <input
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="Filter stakeholders by name, role, or team..."
-        className="w-full max-w-sm rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs"
-      />
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="relative w-full sm:max-w-sm">
+          <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter stakeholders by name, role, or team..."
+            aria-label="Filter stakeholders"
+            className="w-full rounded-md border bg-[var(--bg-card)] pl-8 pr-7 py-1.5 text-xs focus:outline-none focus:border-[var(--border-strong)]"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <ProjectFilterSelect
+            projects={projects}
+            value={projectFilter}
+            onChange={setProjectFilter}
+            noProjectLabel="No Project"
+          />
+          <button
+            type="button"
+            onClick={() =>
+              setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))
+            }
+            title={sortOrder === "asc" ? "Sorted A–Z (click for Z–A)" : "Sorted Z–A (click for A–Z)"}
+            className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+          >
+            <ArrowUpDown className="w-3.5 h-3.5" />
+            {sortOrder === "asc" ? "A–Z" : "Z–A"}
+          </button>
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
         {filtered.map((s) => {

@@ -79,6 +79,7 @@ export default function TasksPage() {
   const { refreshTick, triggerRefresh } = useWorkspace();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [projects, setProjects] = useState<Entity[]>([]);
+  const [meetings, setMeetings] = useState<Entity[]>([]);
   const [stakeholders, setStakeholders] = useState<Entity[]>([]);
   const [viewMode, setViewMode] = useState<"board" | "list">("board");
   const [doneFilter, setDoneFilter] = useState<
@@ -88,6 +89,7 @@ export default function TasksPage() {
     "all" | "mine" | "others"
   >("all");
   const [projectFilter, setProjectFilter] = useState("");
+  const [meetingFilter, setMeetingFilter] = useState("");
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<KanbanColumnKey | null>(null);
 
@@ -110,9 +112,10 @@ export default function TasksPage() {
     Promise.all([
       fetch("/api/tasks?includeArchived=true", { signal: controller.signal }),
       fetch("/api/entities?type=project", { signal: controller.signal }),
+      fetch("/api/entities?type=meeting", { signal: controller.signal }),
       fetch("/api/entities?type=stakeholder", { signal: controller.signal }),
     ])
-      .then(async ([tRes, pRes, sRes]) => {
+      .then(async ([tRes, pRes, mRes, sRes]) => {
         if (controller.signal.aborted) return;
         if (tRes.ok) {
           const d = await tRes.json();
@@ -121,6 +124,13 @@ export default function TasksPage() {
         if (pRes.ok) {
           const d = await pRes.json();
           setProjects(d.entities || []);
+        }
+        if (mRes.ok) {
+          const d = await mRes.json();
+          const sorted = [...((d.entities || []) as Entity[])].sort((a, b) =>
+            a.title.localeCompare(b.title, undefined, { sensitivity: "base" })
+          );
+          setMeetings(sorted);
         }
         if (sRes.ok) {
           const d = await sRes.json();
@@ -235,11 +245,20 @@ export default function TasksPage() {
     return isTaskOnMyPlate(task);
   };
 
+  const matchesMeetingFilter = (task: TaskItem): boolean => {
+    if (!meetingFilter) return true;
+    if (meetingFilter === "__none__") {
+      return !task.source_entity_id || task.source_entity_type !== "meeting";
+    }
+    return task.source_entity_id === meetingFilter;
+  };
+
   const baseProjectFiltered = tasks.filter((t) => {
     if (t.archived_at) return false;
     if (!matchesProjectFilter(t.project_id, projectFilter, projects)) {
       return false;
     }
+    if (!matchesMeetingFilter(t)) return false;
     return true;
   });
 
@@ -248,6 +267,7 @@ export default function TasksPage() {
     if (!matchesProjectFilter(t.project_id, projectFilter, projects)) {
       return false;
     }
+    if (!matchesMeetingFilter(t)) return false;
     if (ownershipFilter === "mine") return isOnMyPlate(t);
     if (ownershipFilter === "others") return !isOnMyPlate(t);
     return true;
@@ -446,6 +466,20 @@ export default function TasksPage() {
             value={projectFilter}
             onChange={setProjectFilter}
           />
+          <select
+            value={meetingFilter}
+            onChange={(e) => setMeetingFilter(e.target.value)}
+            aria-label="Filter by meeting"
+            className="rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs max-w-[220px]"
+          >
+            <option value="">All Meetings</option>
+            <option value="__none__">No Meeting</option>
+            {meetings.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.title}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
