@@ -55,7 +55,7 @@ Rules:
 - For `"stakeholder"` entities:
   - Include `meta.role` and `meta.team`.
 - `tasks[].priority` must be one of: `"low"`, `"medium"`, `"high"`.
-- Link `tasks[].project_id` and `tasks[].source_entity_id` to matching `entities[].id` values (or `null` if none).
+- Link `tasks[].project_id` to a matching project `entities[].id` (or `null`), and link `tasks[].source_entity_id` only to a `"meeting"`, `"note"`, or `"capture"` `entities[].id` (or `null` — never to a `"decision"`).
 - Every `id` must be a unique non-empty string.
 - Output ONLY valid JSON in a downloadable `.json` file or code block. Do not omit items or summarize away open tasks or blockers.
 ```

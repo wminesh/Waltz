@@ -638,4 +638,82 @@ describe("Audit Regression Tests (P0 & P1 Bug Fixes)", () => {
     assert.equal(getTaskById(task2.id), null);
     assert.equal(getEntity(slice.id)?.title, "Delete Test Slice");
   });
+
+  it("prevents tasks from linking to decision entities via createTask or importAllJson", () => {
+    const proj = createEntity({
+      type: "project",
+      title: "Decision Guard Project",
+      status: "in_progress",
+      horizon: "now",
+    });
+    const dec = createEntity({
+      type: "decision",
+      title: "Decision Guard",
+      status: "accepted",
+      meta: { projectId: proj.id },
+    });
+
+    const directTask = createTask({
+      title: "Direct task with decision source",
+      source_entity_id: dec.id,
+      project_id: proj.id,
+    });
+    assert.equal(directTask.source_entity_id, null);
+    assert.equal(directTask.project_id, proj.id);
+
+    const now = "2026-12-30T00:00:00.000Z";
+    importAllJson(
+      {
+        entities: [
+          {
+            id: "imp-proj-dec-guard",
+            type: "project",
+            title: "Imported Project",
+            body: "",
+            status: "in_progress",
+            horizon: "now",
+            quarter: "",
+            meta: {},
+            is_sample: 0,
+            created_at: now,
+            updated_at: now,
+          },
+          {
+            id: "imp-dec-guard",
+            type: "decision",
+            title: "Imported Decision",
+            body: "",
+            status: "accepted",
+            horizon: "",
+            quarter: "",
+            meta: { projectId: "imp-proj-dec-guard" },
+            is_sample: 0,
+            created_at: now,
+            updated_at: now,
+          },
+        ],
+        tasks: [
+          {
+            id: "imp-task-dec-guard",
+            title: "Imported task pointing to decision",
+            done: false,
+            source_entity_id: "imp-dec-guard",
+            source_line_index: null,
+            project_id: null,
+            assignee: "",
+            due_date: "",
+            priority: "medium",
+            is_sample: 0,
+            created_at: now,
+            updated_at: now,
+          },
+        ],
+      },
+      { mode: "merge" }
+    );
+
+    const importedTask = getTaskById("imp-task-dec-guard")!;
+    assert.equal(importedTask.source_entity_id, null);
+    assert.equal(importedTask.project_id, "imp-proj-dec-guard");
+  });
 });

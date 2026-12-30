@@ -419,13 +419,23 @@ export function importAllJson(
       entitiesImported += 1;
     }
 
-    const existingEntityIds = new Set(
-      (
-        db
-          .prepare("SELECT id FROM entities WHERE deleted_at IS NULL")
-          .all() as Array<{ id: string }>
-      ).map((r) => r.id)
-    );
+    const entityRows = db
+      .prepare("SELECT id, type, meta FROM entities WHERE deleted_at IS NULL")
+      .all() as Array<{ id: string; type: string; meta: string }>;
+    const existingEntityIds = new Set(entityRows.map((r) => r.id));
+    const entityTypeById = new Map(entityRows.map((r) => [r.id, r.type]));
+    const decisionProjectById = new Map<string, string>();
+    for (const r of entityRows) {
+      if (r.type !== "decision") continue;
+      try {
+        const m = JSON.parse(r.meta || "{}") as { projectId?: string };
+        if (m.projectId && existingEntityIds.has(m.projectId)) {
+          decisionProjectById.set(r.id, m.projectId);
+        }
+      } catch {
+        // Ignore malformed meta JSON
+      }
+    }
 
     const existingTaskIds = new Set(
       (db.prepare("SELECT id FROM tasks").all() as Array<{ id: string }>).map(
@@ -467,14 +477,20 @@ export function importAllJson(
       const mappedProject = t.project_id
         ? idMap.get(t.project_id) || t.project_id
         : null;
+      const sourceType = mappedSource
+        ? entityTypeById.get(mappedSource)
+        : undefined;
       const sourceId =
-        mappedSource && existingEntityIds.has(mappedSource)
+        mappedSource && sourceType && sourceType !== "decision"
           ? mappedSource
           : null;
-      const projectId =
+      let projectId =
         mappedProject && existingEntityIds.has(mappedProject)
           ? mappedProject
           : null;
+      if (!projectId && mappedSource && sourceType === "decision") {
+        projectId = decisionProjectById.get(mappedSource) || null;
+      }
 
       // Avoid stealing an existing task row if its parent entity was imported as a "copy"
       const targetTaskId =

@@ -186,5 +186,32 @@ function initSchema(db: Database.Database) {
     }
   }
 
+  // Ensure tasks are never linked to decision entities (preserve project_id if missing)
+  const decisionLinkedTasks = db
+    .prepare(
+      `SELECT t.id, t.project_id, e.meta
+       FROM tasks t
+       JOIN entities e ON e.id = t.source_entity_id
+       WHERE e.type = 'decision'`
+    )
+    .all() as Array<{ id: string; project_id: string | null; meta: string }>;
+  if (decisionLinkedTasks.length > 0) {
+    const unlinkTask = db.prepare(
+      "UPDATE tasks SET source_entity_id = NULL, source_line_index = NULL, project_id = ? WHERE id = ?"
+    );
+    for (const row of decisionLinkedTasks) {
+      let nextProjectId = row.project_id;
+      if (!nextProjectId) {
+        try {
+          const m = JSON.parse(row.meta || "{}") as { projectId?: string };
+          if (m.projectId) nextProjectId = m.projectId;
+        } catch {
+          // Ignore malformed meta JSON
+        }
+      }
+      unlinkTask.run(nextProjectId, row.id);
+    }
+  }
+
   db.pragma(`user_version = ${SCHEMA_VERSION}`);
 }

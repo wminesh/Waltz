@@ -185,10 +185,12 @@ export function createTask(input: {
 
   let sourceEntityId: string | null = null;
   if (input.source_entity_id) {
-    const exists = db
-      .prepare("SELECT id FROM entities WHERE id = ? AND deleted_at IS NULL")
-      .get(input.source_entity_id);
-    if (exists) {
+    const src = db
+      .prepare(
+        "SELECT id, type FROM entities WHERE id = ? AND deleted_at IS NULL"
+      )
+      .get(input.source_entity_id) as { id: string; type: string } | undefined;
+    if (src && src.type !== "decision") {
       sourceEntityId = input.source_entity_id;
     }
   }
