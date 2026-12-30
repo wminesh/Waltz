@@ -7,6 +7,8 @@ import {
   extractTags,
   extractWikiLinks,
 } from "./parser";
+import { mergeMetaPatch } from "./db/helpers";
+import { applyProjectMovementTracking } from "./project-updates";
 import { SEED_ENTITIES } from "./seed-data";
 import { getBasePath, isStaticMode } from "./static-mode";
 import type {
@@ -619,6 +621,13 @@ export async function handleStaticApiRequest(
 
     if (method === "PATCH") {
       if (!entity) return jsonResponse({ error: "Not found" }, 404);
+      const prevSnapshot = {
+        type: entity.type,
+        status: entity.status,
+        horizon: entity.horizon,
+        quarter: entity.quarter,
+        meta: { ...entity.meta },
+      };
       const body = await readJsonBody(init);
       if (typeof body.type === "string") entity.type = body.type as EntityType;
       if (typeof body.title === "string") entity.title = body.title;
@@ -628,9 +637,25 @@ export async function handleStaticApiRequest(
         entity.horizon = body.horizon as ProjectHorizon;
       if (typeof body.quarter === "string") entity.quarter = body.quarter;
       if (body.meta && typeof body.meta === "object") {
-        entity.meta = body.meta as EntityMeta;
+        entity.meta = mergeMetaPatch(
+          entity.meta,
+          body.meta as Record<string, unknown>
+        );
       }
-      entity.updated_at = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      const trackedUpdates = applyProjectMovementTracking(
+        prevSnapshot,
+        entity,
+        nowIso
+      );
+      if (trackedUpdates !== undefined) {
+        entity.meta = { ...entity.meta, updates: trackedUpdates };
+      } else if ("updates" in entity.meta) {
+        const copy = { ...entity.meta };
+        delete copy.updates;
+        entity.meta = copy;
+      }
+      entity.updated_at = nowIso;
       entity.tags = extractEntityTags(entity);
       syncCheckboxesForEntity(state, entity);
       saveState(state);

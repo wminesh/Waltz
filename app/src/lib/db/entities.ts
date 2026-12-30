@@ -7,6 +7,7 @@ import type {
   ProjectHorizon,
 } from "../types";
 import { getDb } from "./connection";
+import { applyProjectMovementTracking } from "../project-updates";
 import {
   getTagsMap,
   mergeMetaPatch,
@@ -149,10 +150,30 @@ export function updateEntity(
   const nextStatus = patch.status ?? existing.status;
   const nextHorizon = patch.horizon ?? existing.horizon;
   const nextQuarter = patch.quarter ?? existing.quarter;
-  const nextMeta =
+  const mergedMeta =
     patch.meta !== undefined
       ? mergeMetaPatch(existing.meta, patch.meta as Record<string, unknown>)
       : existing.meta;
+
+  const trackedUpdates = applyProjectMovementTracking(
+    existing,
+    {
+      type: nextType,
+      status: nextStatus,
+      horizon: nextHorizon,
+      quarter: nextQuarter,
+      meta: mergedMeta,
+    },
+    now
+  );
+  const nextMeta: EntityMeta =
+    trackedUpdates !== undefined
+      ? { ...mergedMeta, updates: trackedUpdates }
+      : (() => {
+          const copy = { ...mergedMeta };
+          delete copy.updates;
+          return copy;
+        })();
 
   const run = db.transaction(() => {
     db.prepare(

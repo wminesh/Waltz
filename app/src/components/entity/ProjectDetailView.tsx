@@ -11,12 +11,14 @@ import { RelatedContextPanel } from "../RelatedContextPanel";
 import { AssigneeSelect } from "../AssigneeSelect";
 import { TaskContextMenu } from "../TaskContextMenu";
 import { QuarterSelect } from "../QuarterSelect";
+import { ProjectUpdatesSection } from "./ProjectUpdatesSection";
 import { cleanTaskTitle } from "@/lib/parser";
 import { getRollingQuarters } from "@/lib/quarters";
 import type {
   Entity,
   EntityLink,
   ProjectHorizon,
+  ProjectUpdateEntry,
   RelatedContextItem,
   TaskItem,
 } from "@/lib/types";
@@ -24,6 +26,7 @@ import { Edit3, Plus } from "lucide-react";
 
 type ProjectSection =
   | "overview"
+  | "updates"
   | "slices"
   | "tasks"
   | "decisions"
@@ -32,6 +35,7 @@ type ProjectSection =
 
 const PROJECT_SECTIONS: ProjectSection[] = [
   "overview",
+  "updates",
   "slices",
   "tasks",
   "decisions",
@@ -60,6 +64,7 @@ interface ProjectDetailViewProps {
   onToggleTask: (task: TaskItem) => Promise<void>;
   onEditTask: (task: TaskItem) => void;
   onRefresh: () => void;
+  onPatchMetaRaw: (patch: Record<string, unknown>) => Promise<void>;
 }
 
 export function ProjectDetailView({
@@ -83,6 +88,7 @@ export function ProjectDetailView({
   onToggleTask,
   onEditTask,
   onRefresh,
+  onPatchMetaRaw,
 }: ProjectDetailViewProps) {
   const [activeSection, setActiveSection] =
     useState<ProjectSection>("overview");
@@ -192,6 +198,7 @@ export function ProjectDetailView({
           {(
             [
               ["overview", "Overview & Notes"],
+              ["updates", `Updates (${entity.meta.updates?.length || 0})`],
               ["slices", `Slices (${projectSlices.length})`],
               ["tasks", `Tasks (${tasks.length})`],
               ["decisions", `Decisions (${linkedDecisions.length})`],
@@ -237,7 +244,17 @@ export function ProjectDetailView({
         </div>
       </section>
 
-      {/* 2. Thin Slices */}
+      {/* 2. Updates & Movements */}
+      <ProjectUpdatesSection
+        entity={entity}
+        projects={projects}
+        entitiesByTitle={entitiesByTitle}
+        onSaveUpdates={async (nextUpdates: ProjectUpdateEntry[]) => {
+          await onPatchMetaRaw({ updates: nextUpdates });
+        }}
+      />
+
+      {/* 3. Thin Slices */}
       <section
         id="project-section-slices"
         data-section="slices"
@@ -397,28 +414,30 @@ export function ProjectDetailView({
                     onChange={() => void onToggleTask(t)}
                     className="h-4 w-4 rounded accent-[var(--accent)] cursor-pointer shrink-0"
                   />
-                  {t.source_entity_id && t.source_entity_id !== entity.id ? (
-                    <Link
-                      href={entityHref(t.source_entity_id)}
-                      className={`text-sm hover:text-[var(--accent-text)] hover:underline truncate ${
+                  <div className="min-w-0 flex-1 flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => onEditTask(t)}
+                      className={`text-left text-sm hover:text-[var(--accent-text)] hover:underline truncate ${
                         t.done
                           ? "line-through text-[var(--text-muted)]"
                           : "text-[var(--text-primary)]"
                       }`}
                     >
                       {cleanTaskTitle(t.title)}
-                    </Link>
-                  ) : (
-                    <span
-                      className={`text-sm truncate ${
-                        t.done
-                          ? "line-through text-[var(--text-muted)]"
-                          : "text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {cleanTaskTitle(t.title)}
-                    </span>
-                  )}
+                    </button>
+                    {t.source_entity_id &&
+                      t.source_entity_id !== entity.id &&
+                      t.source_entity_title && (
+                        <Link
+                          href={entityHref(t.source_entity_id)}
+                          className="text-[11px] text-[var(--text-muted)] hover:text-[var(--accent-text)] hover:underline truncate"
+                          title={`Open source: ${t.source_entity_title}`}
+                        >
+                          from {t.source_entity_title}
+                        </Link>
+                      )}
+                  </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {t.due_date && (

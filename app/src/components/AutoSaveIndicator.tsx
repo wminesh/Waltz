@@ -10,8 +10,6 @@ import {
   Download,
   HardDrive,
   Loader2,
-  Pause,
-  Play,
   RefreshCw,
   RotateCcw,
 } from "lucide-react";
@@ -34,8 +32,6 @@ function formatRelativeTime(iso: string | null, nowMs: number | null): string {
 
 export function AutoSaveIndicator() {
   const {
-    autosaveEnabled,
-    toggleAutosave,
     autosaveState,
     lastAutosavedAt,
     autosaveCounts,
@@ -107,17 +103,15 @@ export function AutoSaveIndicator() {
     }
   };
 
-  const statusDot = !autosaveEnabled
-    ? "bg-zinc-400"
-    : autosaveState === "error"
+  const statusDot =
+    autosaveState === "error"
       ? "bg-rose-500"
       : autosaveState === "saving"
         ? "bg-amber-500 animate-pulse"
         : "bg-emerald-500";
 
-  const label = !autosaveEnabled
-    ? "Auto-save paused"
-    : autosaveState === "saving"
+  const label =
+    autosaveState === "saving"
       ? "Saving JSON..."
       : autosaveState === "error"
         ? "Auto-save error"
@@ -143,35 +137,14 @@ export function AutoSaveIndicator() {
 
       {open && (
         <div className="absolute right-0 mt-2 w-80 rounded-lg border bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] p-3.5 z-50 space-y-3 text-xs">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                <HardDrive className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                Local JSON Auto-Save
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                Saves automatically on edits and when closing the tab.
-              </p>
+          <div>
+            <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+              <HardDrive className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+              Local JSON Auto-Save
             </div>
-            <button
-              type="button"
-              onClick={toggleAutosave}
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
-                autosaveEnabled
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
-                  : "bg-[var(--bg-card)] text-[var(--text-secondary)]"
-              }`}
-            >
-              {autosaveEnabled ? (
-                <>
-                  <Pause className="w-3 h-3" /> Pause
-                </>
-              ) : (
-                <>
-                  <Play className="w-3 h-3" /> Resume
-                </>
-              )}
-            </button>
+            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+              Saves automatically on edits and when closing the tab.
+            </p>
           </div>
 
           <div className="rounded-md border bg-[var(--bg-inset)] p-2.5 space-y-1.5 tabular-nums">

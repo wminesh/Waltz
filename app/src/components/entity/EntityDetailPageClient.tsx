@@ -28,6 +28,11 @@ import type {
 import { toggleCheckboxLine } from "@/lib/parser";
 import { buildTeamsChatUrl, resolveStakeholderTeamsInput } from "@/lib/teams";
 import {
+  formatMeetingContext,
+  formatProjectContext,
+  type ContextExportMode,
+} from "@/lib/context-export";
+import {
   AlertCircle,
   ArrowLeft,
   ArrowRightLeft,
@@ -35,6 +40,7 @@ import {
   CheckSquare,
   ClipboardList,
   ClipboardPaste,
+  Copy,
   Edit3,
   Eye,
   FileText,
@@ -72,7 +78,9 @@ export function EntityDetailPageClient({ entityId }: { entityId: string }) {
   const [briefingOpen, setBriefingOpen] = useState(false);
   const [stakeholderEmailOpen, setStakeholderEmailOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
+  const [copiedMode, setCopiedMode] = useState<ContextExportMode | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const requestKey = `${entityId}:${refreshTick}`;
   const loading = loadedKey !== requestKey;
@@ -80,6 +88,7 @@ export function EntityDetailPageClient({ entityId }: { entityId: string }) {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
@@ -341,6 +350,57 @@ export function EntityDetailPageClient({ entityId }: { entityId: string }) {
     triggerRefresh();
   };
 
+  const handleCopyContext = async (mode: ContextExportMode) => {
+    if (!entity) return;
+    let text = "";
+    if (entity.type === "project") {
+      const backlinkIds = new Set(backlinks.map((b) => b.source_id));
+      const projectDecisions = allEntities.filter(
+        (e) =>
+          e.type === "decision" &&
+          (e.meta.projectId === entity.id || backlinkIds.has(e.id))
+      );
+      const projectMeetings = allEntities.filter(
+        (e) =>
+          e.type === "meeting" &&
+          (e.meta.projectId === entity.id || backlinkIds.has(e.id))
+      );
+      text = formatProjectContext(
+        {
+          project: entity,
+          parentProject,
+          slices: projectSlices,
+          tasks,
+          decisions: projectDecisions,
+          meetings: projectMeetings,
+        },
+        mode
+      );
+    } else if (entity.type === "meeting") {
+      const linkedProject = entity.meta.projectId
+        ? projects.find((p) => p.id === entity.meta.projectId) ?? null
+        : null;
+      text = formatMeetingContext(
+        {
+          meeting: entity,
+          project: linkedProject,
+          tasks: tasks.filter((t) => t.source_entity_id === entity.id),
+          decisions: meetingDecisions,
+        },
+        mode
+      );
+    }
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMode(mode);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedMode(null), 1800);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
   if (loading && !entity) {
     return (
       <div className="max-w-4xl mx-auto py-12 text-sm text-[var(--text-muted)]">
@@ -393,6 +453,46 @@ export function EntityDetailPageClient({ entityId }: { entityId: string }) {
               <Check className="w-3.5 h-3.5" />
               Saved
             </span>
+          )}
+          {(entity.type === "project" || entity.type === "meeting") && (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleCopyContext("full")}
+                title="Copy full context as Markdown"
+                className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-colors"
+              >
+                {copiedMode === "full" ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    Copied Context
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                    Copy Context
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyContext("concise")}
+                title="Copy concise summary as Markdown"
+                className="inline-flex items-center gap-1.5 rounded-md border bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-colors"
+              >
+                {copiedMode === "concise" ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    Copied Summary
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    Copy Summary
+                  </>
+                )}
+              </button>
+            </>
           )}
           {entity.type === "project" && (
             <button
@@ -634,6 +734,7 @@ export function EntityDetailPageClient({ entityId }: { entityId: string }) {
           onToggleTask={handleToggleTask}
           onEditTask={setEditingTask}
           onRefresh={triggerRefresh}
+          onPatchMetaRaw={handlePatchMetaRaw}
         />
       ) : entity.type === "meeting" ? (
         <MeetingDetailView

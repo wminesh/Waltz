@@ -25,7 +25,6 @@ const STORE_NAME = "snapshots";
 const LATEST_KEY = "latest";
 const META_KEY = "waltz-autosave-meta";
 const FALLBACK_KEY = "waltz-autosave-payload";
-const ENABLED_KEY = "waltz-autosave-enabled";
 
 function openAutosaveDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -53,25 +52,6 @@ function deriveCounts(payload: JsonImportPayload): BrowserAutosaveCounts {
     links: maybeCounts?.links ?? (payload.links?.length || 0),
     tags: maybeCounts?.tags ?? 0,
   };
-}
-
-export function isAutosaveEnabled(): boolean {
-  if (typeof window === "undefined") return true;
-  try {
-    const raw = window.localStorage.getItem(ENABLED_KEY);
-    return raw !== "false";
-  } catch {
-    return true;
-  }
-}
-
-export function setAutosaveEnabled(enabled: boolean): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(ENABLED_KEY, enabled ? "true" : "false");
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
 }
 
 export function getBrowserAutosaveMeta(): BrowserAutosaveMeta | null {

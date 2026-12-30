@@ -13,9 +13,7 @@ import React, {
 import type { JsonImportPayload } from "@/lib/db";
 import {
   getBrowserAutosaveMeta,
-  isAutosaveEnabled,
   saveBrowserSnapshot,
-  setAutosaveEnabled,
   type BrowserAutosaveCounts,
 } from "@/lib/autosave-client";
 import { installStaticFetch } from "@/lib/static-api";
@@ -82,15 +80,6 @@ function getResolvedThemeSnapshot(): "dark" | "light" {
     : "light";
 }
 
-// Pub/sub store for autosave enabled toggle
-const autosavePrefListeners = new Set<() => void>();
-function subscribeAutosavePref(callback: () => void): () => void {
-  autosavePrefListeners.add(callback);
-  return () => {
-    autosavePrefListeners.delete(callback);
-  };
-}
-
 export interface ThemeContextValue {
   theme: "dark" | "light";
   themePreference: ThemePreference;
@@ -100,8 +89,6 @@ export interface ThemeContextValue {
 }
 
 export interface AutosaveContextValue {
-  autosaveEnabled: boolean;
-  toggleAutosave: () => void;
   autosaveState: "idle" | "saving" | "saved" | "error";
   lastAutosavedAt: string | null;
   autosaveCounts: BrowserAutosaveCounts | null;
@@ -308,12 +295,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Autosave state (dirty-tracked to avoid idle disk/HTTP/IDB thrashing every 30s)
-  const autosaveEnabled = useSyncExternalStore(
-    subscribeAutosavePref,
-    isAutosaveEnabled,
-    () => true
-  );
+  // Autosave state (always on, dirty-tracked to avoid idle disk/HTTP/IDB thrashing every 30s)
   const [autosaveState, setAutosaveState] = useState<
     "idle" | "saving" | "saved" | "error"
   >("idle");
@@ -326,11 +308,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [autosaveFilePath, setAutosaveFilePath] = useState<string | null>(null);
   const [autosaveError, setAutosaveError] = useState<string | null>(null);
   const savingInFlightRef = useRef(false);
-
-  const toggleAutosave = useCallback(() => {
-    setAutosaveEnabled(!isAutosaveEnabled());
-    for (const listener of autosavePrefListeners) listener();
-  }, []);
 
   const runAutosaveNow = useCallback(async () => {
     if (savingInFlightRef.current) return;
@@ -393,10 +370,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Periodic & lifecycle autosave — only fires when dirty (or initial boot snapshot)
+  // Periodic & lifecycle autosave — always on, only fires when dirty (or initial boot snapshot)
   useEffect(() => {
-    if (!autosaveEnabled) return;
-
     const initialTimer = window.setTimeout(() => {
       if (lastSavedTickRef.current < refreshTickRef.current) {
         void runAutosaveNow();
@@ -436,16 +411,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("pagehide", flushBeacon);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [autosaveEnabled, runAutosaveNow]);
+  }, [runAutosaveNow]);
 
   // Debounced autosave right after workspace edits
   useEffect(() => {
-    if (!autosaveEnabled || refreshTick === 0) return;
+    if (refreshTick === 0) return;
     const timer = window.setTimeout(() => {
       void runAutosaveNow();
     }, AUTOSAVE_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [autosaveEnabled, refreshTick, runAutosaveNow]);
+  }, [refreshTick, runAutosaveNow]);
 
   const themeValue = useMemo<ThemeContextValue>(
     () => ({
@@ -460,8 +435,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const autosaveValue = useMemo<AutosaveContextValue>(
     () => ({
-      autosaveEnabled,
-      toggleAutosave,
       autosaveState,
       lastAutosavedAt,
       autosaveCounts,
@@ -471,8 +444,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       runAutosaveNow,
     }),
     [
-      autosaveEnabled,
-      toggleAutosave,
       autosaveState,
       lastAutosavedAt,
       autosaveCounts,

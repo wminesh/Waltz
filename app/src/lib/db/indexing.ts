@@ -63,6 +63,17 @@ export function reindexEntity(
         .join(" ")
     );
   }
+  if (entity.meta.updates?.length) {
+    for (const upd of entity.meta.updates) {
+      if (upd.body) metaTextParts.push(upd.body);
+      if (upd.tag) metaTextParts.push(upd.tag);
+      if (upd.changes?.length) {
+        metaTextParts.push(
+          upd.changes.map((c) => `${c.field} ${c.from} ${c.to}`).join(" ")
+        );
+      }
+    }
+  }
 
   const combinedText = [entity.title, entity.body, ...metaTextParts].join("\n");
 

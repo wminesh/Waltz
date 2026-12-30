@@ -23,11 +23,38 @@ export type DecisionStatus =
   | "superseded"
   | "revisited";
 
+export type ProjectUpdateKind = "update" | "movement";
+
+export type ProjectUpdateTag =
+  | "progress"
+  | "blocker"
+  | "milestone"
+  | "scope_change"
+  | "";
+
+export interface ProjectFieldChange {
+  field: "status" | "horizon" | "quarter" | "owner" | "parentProjectId";
+  from: string;
+  to: string;
+}
+
+export interface ProjectUpdateEntry {
+  id: string;
+  kind: ProjectUpdateKind;
+  date: string;
+  created_at: string;
+  updated_at?: string;
+  tag?: ProjectUpdateTag;
+  body: string;
+  changes?: ProjectFieldChange[];
+}
+
 export interface EntityMeta {
   // Project
   owner?: string;
   summary?: string;
   parentProjectId?: string;
+  updates?: ProjectUpdateEntry[];
   // Meeting
   subtitle?: string;
   date?: string;
