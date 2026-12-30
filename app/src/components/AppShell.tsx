@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useModals, useTheme, useWorkspace } from "./ThemeProvider";
@@ -14,6 +20,12 @@ import { AutoSaveIndicator } from "./AutoSaveIndicator";
 import { TrashDrawer } from "./TrashDrawer";
 import { StakeholderPrepDrawer } from "./StakeholderPrepDrawer";
 import { groupProjectsWithSlices } from "@/lib/project-filter";
+import {
+  getOrCreateSessionMeta,
+  readActivityEntries,
+  subscribeActivityLog,
+  type ActivityEntry,
+} from "@/lib/activity-log";
 import type { Entity } from "@/lib/types";
 import {
   CalendarDays,
@@ -27,6 +39,7 @@ import {
   FolderKanban,
   GitBranch,
   GitCommitHorizontal,
+  History,
   Home,
   Map as MapIcon,
   Monitor,
@@ -61,6 +74,11 @@ interface NavItem {
   expandKey?: ExpandableSectionKey;
 }
 
+const EMPTY_ACTIVITY: ActivityEntry[] = [];
+function getEmptyActivitySnapshot(): ActivityEntry[] {
+  return EMPTY_ACTIVITY;
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { theme, themePreference, cycleTheme } = useTheme();
@@ -82,6 +100,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [clearingSample, setClearingSample] = useState(false);
   const [dataMenuOpen, setDataMenuOpen] = useState(false);
   const dataMenuRef = useRef<HTMLDivElement>(null);
+
+  const activityEntries = useSyncExternalStore(
+    subscribeActivityLog,
+    readActivityEntries,
+    getEmptyActivitySnapshot
+  );
+
+  const sessionChangeCount = useMemo(() => {
+    if (activityEntries.length === 0) return 0;
+    const { sessionId } = getOrCreateSessionMeta();
+    return activityEntries.filter((e) => e.sessionId === sessionId).length;
+  }, [activityEntries]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -213,6 +243,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           label: "Tasks",
           icon: CheckSquare,
           badge: meta?.counts.openTasks || 0,
+        },
+        {
+          href: "/activity",
+          label: "Activity",
+          icon: History,
+          badge: sessionChangeCount,
         },
       ],
     },

@@ -60,14 +60,15 @@ export function UnlinkedInboxCard({
             Unlinked Tasks
           </div>
           {unlinkedTasks.slice(0, 8).map((t) => (
-            <label
+            <div
               key={t.id}
-              className="flex items-center justify-between gap-2.5 px-4 py-2 hover:bg-[var(--bg-hover)]/40 cursor-pointer transition-colors"
+              className="flex items-center justify-between gap-2.5 px-4 py-2 hover:bg-[var(--bg-hover)]/40 transition-colors"
             >
               <span className="flex items-center gap-2 min-w-0">
                 <input
                   type="checkbox"
                   checked={t.done}
+                  aria-label={`Mark "${cleanTaskTitle(t.title)}" as done`}
                   onChange={() => void onToggleTaskDone(t)}
                   className="h-3.5 w-3.5 rounded accent-[var(--accent)] cursor-pointer shrink-0"
                 />
@@ -80,7 +81,7 @@ export function UnlinkedInboxCard({
                   {t.due_date}
                 </span>
               )}
-            </label>
+            </div>
           ))}
         </div>
       )}

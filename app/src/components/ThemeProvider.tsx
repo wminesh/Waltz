@@ -17,9 +17,11 @@ import {
   type BrowserAutosaveCounts,
 } from "@/lib/autosave-client";
 import { installStaticFetch } from "@/lib/static-api";
+import { installActivityFetch } from "@/lib/activity-log";
 import { isStaticMode } from "@/lib/static-mode";
 
 installStaticFetch();
+installActivityFetch();
 
 const AUTOSAVE_INTERVAL_MS = 30_000;
 const AUTOSAVE_DEBOUNCE_MS = 2_000;

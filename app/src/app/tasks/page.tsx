@@ -64,6 +64,17 @@ const KANBAN_COLUMNS: Array<{
   },
 ];
 
+function formatCompletedAt(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 export default function TasksPage() {
   const { refreshTick, triggerRefresh } = useWorkspace();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
@@ -603,7 +614,7 @@ export default function TasksPage() {
                           )}
                         </div>
 
-                        <div className="flex items-center gap-2 pt-1 border-t">
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t">
                           <input
                             type="date"
                             value={t.due_date}
@@ -615,6 +626,14 @@ export default function TasksPage() {
                             aria-label="Due date"
                             className="rounded border bg-[var(--bg-app)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
                           />
+                          {t.done && t.updated_at && (
+                            <span
+                              title={`Completed on ${new Date(t.updated_at).toLocaleString()}`}
+                              className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 truncate"
+                            >
+                              Done {formatCompletedAt(t.updated_at)}
+                            </span>
+                          )}
                         </div>
                       </div>
                     ))
@@ -719,6 +738,14 @@ export default function TasksPage() {
                           From: {t.source_entity_title}
                           <ArrowUpRight className="w-3 h-3" />
                         </Link>
+                      )}
+                      {t.done && t.updated_at && (
+                        <span
+                          title={`Completed on ${new Date(t.updated_at).toLocaleString()}`}
+                          className="font-mono text-emerald-600 dark:text-emerald-400"
+                        >
+                          Completed {formatCompletedAt(t.updated_at)}
+                        </span>
                       )}
                     </div>
                   </div>
